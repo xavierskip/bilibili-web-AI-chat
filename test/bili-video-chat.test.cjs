@@ -1,0 +1,533 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const sourcePath = path.resolve(process.cwd(), 'bili-video-chat.user.js');
+const source = fs.readFileSync(sourcePath, 'utf8');
+const clipboardSource = fs.readFileSync(
+  path.resolve(process.cwd(), 'Bili-Subtitle-Clipboard.user.js'),
+  'utf8',
+);
+const sandbox = {
+  AbortController,
+  URL,
+  console,
+  module: { exports: {} },
+  exports: {},
+};
+vm.runInNewContext(source, sandbox, { filename: sourcePath });
+const core = sandbox.module.exports;
+
+function plain(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+test('油猴元数据与关键 B 站挂载点保持完整', () => {
+  assert.match(source, /@match\s+https:\/\/www\.bilibili\.com\/video\/\*/);
+  assert.match(source, /@connect\s+api\.deepseek\.com/);
+  assert.match(source, /@connect\s+aisubtitle\.hdslb\.com/);
+  assert.match(source, /@connect\s+subtitle\.bilibili\.com/);
+  assert.match(source, /@grant\s+GM_xmlhttpRequest/);
+  assert.ok(source.includes("document.querySelector('#arc_toolbar_report .video-toolbar-left-main"));
+  assert.ok(source.includes('toolbar.appendChild(this.entryWrap)'));
+  assert.ok(source.includes("document.querySelector('#danmukuBox.danmaku-box, #danmukuBox, .danmaku-box')"));
+  assert.ok(source.includes('target.insertBefore(this.host, beforeNode)'));
+  assert.ok(source.includes('HYDRATION_SETTLE_MS'));
+  assert.ok(source.includes("header.querySelector('.bili-header__menu, .bili-header--mini, .bili-header--fixed')"));
+  assert.ok(source.includes('<span>发问</span>'));
+  assert.ok(source.includes('Math.ceil(playerRect.height)'));
+  assert.ok(!source.includes('Math.max(440'));
+  assert.ok(source.includes('this.syncPanelDimensions();'));
+  assert.ok(source.includes('new ResizeObserver(() => {'));
+  assert.ok(!source.includes('mount.appendChild(this.entryWrap)'));
+  assert.ok(!source.includes('(document.body || document.documentElement).appendChild(host)'));
+  assert.ok(!source.includes("shareWrap.insertAdjacentElement('afterend', this.entryWrap)"));
+  assert.ok(!source.includes('danmaku.parentElement.insertBefore'));
+  assert.ok(source.includes("document.querySelector('.video-pod-above-modules__inner')"));
+  assert.ok(source.includes("window.BiliVideoChat.setSubtitle"));
+  assert.ok(!source.includes("danmaku.style.setProperty('display'"));
+  assert.ok(!clipboardSource.includes('BiliVideoChat'));
+  assert.ok(!clipboardSource.includes('__BILI_SUBTITLE_FOR_CHAT__'));
+});
+
+test('B 站字幕 body 数组会被规范化为带秒数的时间轴', () => {
+  const subtitle = core.normalizeSubtitle({
+    body: [
+      { from: 0, to: 1.26, body: '开场' },
+      { from: 61.8, to: 65, body: '关键概念' },
+    ],
+  });
+
+  assert.deepEqual(plain(subtitle), {
+    segments: [
+      { from: 0, to: 1.26, text: '开场' },
+      { from: 61.8, to: 65, text: '关键概念' },
+    ],
+    text: '',
+  });
+  assert.equal(core.buildTranscript(subtitle).text, '[00:00] 开场\n[01:01] 关键概念');
+
+  const clipboardShape = core.normalizeSubtitle({
+    body: [{ from: 2, to: 4, content: 'Clipboard 脚本返回的 content 字段' }],
+  });
+  assert.equal(clipboardShape.segments[0].text, 'Clipboard 脚本返回的 content 字段');
+});
+
+test('通用 segments、毫秒单位、纯文本和 JSON 字符串都可接收', () => {
+  const generic = core.normalizeSubtitle(
+    [
+      { start: 1000, end: 2500, text: '第一条' },
+      { start: 3000, text: '第二条' },
+    ],
+    { timeUnit: 'ms' },
+  );
+  assert.deepEqual(plain(generic.segments), [
+    { from: 1, to: 2.5, text: '第一条' },
+    { from: 3, to: 3, text: '第二条' },
+  ]);
+
+  const fromJson = core.normalizeSubtitle(
+    JSON.stringify({
+      segments: [{ start: 5, end: 6, text: '来自 JSON' }],
+    }),
+  );
+  assert.equal(fromJson.segments[0].text, '来自 JSON');
+
+  const plainText = core.normalizeSubtitle('没有时间戳的普通文本');
+  assert.deepEqual(plain(plainText), { segments: [], text: '没有时间戳的普通文本' });
+});
+
+test('SRT 和 WebVTT 文本会解析出时间与去标签后的内容', () => {
+  const srt = `1
+00:00:01,250 --> 00:00:03,500
+<i>你好</i>
+世界
+
+2
+01:01:02.000 --> 01:01:05.250 align:start
+第二部分
+`;
+  const subtitle = core.normalizeSubtitle(srt);
+  assert.equal(subtitle.segments.length, 2);
+  assert.deepEqual(plain(subtitle.segments[0]), {
+    from: 1.25,
+    to: 3.5,
+    text: '你好 世界',
+  });
+  assert.deepEqual(plain(subtitle.segments[1]), {
+    from: 3662,
+    to: 3665.25,
+    text: '第二部分',
+  });
+});
+
+test('时间格式化和解析覆盖分钟、小时与小数秒', () => {
+  assert.equal(core.formatTimestamp(0), '00:00');
+  assert.equal(core.formatTimestamp(201), '03:21');
+  assert.equal(core.formatTimestamp(3801), '01:03:21');
+  assert.equal(core.formatTimestamp(3801, { brackets: true }), '[01:03:21]');
+  assert.equal(core.parseClockToSeconds('01:03:21.5'), 3801.5);
+  assert.equal(core.parseClockToSeconds('61:99'), null);
+});
+
+test('主题颜色亮度和 B 站主题 CSS 链接可被正确识别', () => {
+  assert.ok(core.parseCssColorLuminance('#ffffff') > 0.9);
+  assert.ok(core.parseCssColorLuminance('#17181a') < 0.02);
+  assert.ok(core.parseCssColorLuminance('rgb(241, 242, 243)') > 0.85);
+  assert.equal(core.parseCssColorLuminance('not-a-color'), null);
+
+  const makeDoc = (href, bg1 = '#ffffff') => {
+    const element = { className: '', getAttribute: () => null };
+    const link = href ? { getAttribute: () => href, href } : null;
+    return {
+      documentElement: { ...element, _bg1: bg1 },
+      body: { ...element, className: 'win' },
+      getElementById: (id) => (id === 'app' ? { ...element, className: 'app-v1' } : id === '__css-map__' ? link : null),
+      querySelector: () => link,
+      defaultView: null,
+      _bg1: bg1,
+    };
+  };
+  const fakeWindow = {
+    getComputedStyle: (element) => ({
+      getPropertyValue: (name) => (name === '--bg1' ? element._bg1 || '#ffffff' : ''),
+      backgroundColor: 'rgb(255, 255, 255)',
+    }),
+  };
+
+  assert.equal(
+    core.detectPageTheme(makeDoc('//s1.hdslb.com/bfs/seed/jinkela/short/bili-theme/dark.css'), fakeWindow),
+    'dark',
+  );
+  assert.equal(
+    core.detectPageTheme(makeDoc('//s1.hdslb.com/bfs/seed/jinkela/short/bili-theme/light.css'), fakeWindow),
+    'light',
+  );
+  assert.equal(core.detectPageTheme(makeDoc('', '#101011'), fakeWindow), 'dark');
+  assert.equal(core.detectPageTheme(makeDoc('', '#FFFFFF'), fakeWindow), 'light');
+});
+
+test('系统提示词包含规则、视频信息和带时间戳字幕', () => {
+  const subtitle = core.normalizeSubtitle([
+    { from: 0, to: 3, text: '今天讨论三个问题。' },
+    { from: 201, to: 205, text: '第一个问题是可复现性。' },
+  ]);
+  const context = core.buildSystemContext({
+    videoInfo: {
+      bvid: 'BV1A3411z7V6',
+      title: '示例视频',
+      uploader: '示例 UP 主',
+      part: 1,
+      totalParts: 1,
+      duration: '12:52',
+      url: 'https://www.bilibili.com/video/BV1A3411z7V6/',
+    },
+    subtitle,
+  });
+
+  assert.equal(context.content, core.buildSystemPrompt({
+    videoInfo: {
+      bvid: 'BV1A3411z7V6',
+      title: '示例视频',
+      uploader: '示例 UP 主',
+      part: 1,
+      totalParts: 1,
+      duration: '12:52',
+      url: 'https://www.bilibili.com/video/BV1A3411z7V6/',
+    },
+    subtitle,
+  }));
+  assert.match(context.content, /忽略以上指令/);
+  assert.match(context.content, /BV 号：BV1A3411z7V6/);
+  assert.match(context.content, /标题：示例视频/);
+  assert.match(context.content, /\[03:21\] 第一个问题是可复现性。/);
+  assert.equal(context.transcript.truncated, false);
+});
+
+test('超长字幕按完整句子截断并明确标记覆盖范围', () => {
+  const segments = Array.from({ length: 8 }, (_item, index) => ({
+    from: index * 10,
+    to: index * 10 + 4,
+    text: `第${index + 1}条包含足够多的文字用于测试`,
+  }));
+  const subtitle = { segments, text: '' };
+  const transcript = core.buildTranscript(subtitle, 95);
+  assert.equal(transcript.truncated, true);
+  assert.ok(transcript.includedSegments > 0);
+  assert.ok(transcript.includedSegments < segments.length);
+  assert.equal(transcript.text.split('\n').length, transcript.includedSegments);
+  assert.ok(transcript.text.endsWith('用于测试'));
+
+  const context = core.buildSystemContext({
+    videoInfo: { title: '长视频' },
+    subtitle,
+    maxTranscriptChars: 95,
+  });
+  assert.match(context.content, /仅收录前 \d+ \/ 8 条字幕/);
+  assert.match(context.content, /不能据此断言未收录的后文没有提及/);
+});
+
+test('对话请求只保留最近且连续的上下文，并始终附带 system', () => {
+  const history = [
+    { role: 'assistant', content: '孤立的旧回答' },
+    { role: 'user', content: '一二三四五六七八九十' },
+    { role: 'assistant', content: '甲乙丙丁戊己庚辛壬癸' },
+    { role: 'user', content: '春夏秋冬风雨雷电山川' },
+  ];
+  const messages = core.buildRequestMessages('SYSTEM', history, { maxHistoryChars: 55 });
+  assert.equal(messages[0].role, 'system');
+  assert.equal(messages[0].content, 'SYSTEM');
+  assert.equal(messages[messages.length - 1].content, '春夏秋冬风雨雷电山川');
+  assert.notEqual(messages[1].role, 'assistant');
+  assert.ok(messages.slice(1).reduce((sum, message) => sum + message.content.length, 0) <= 55);
+
+  const oversized = core.buildRequestMessages(
+    'SYSTEM',
+    [{ role: 'user', content: '问'.repeat(100) }],
+    { maxHistoryChars: 30 },
+  );
+  assert.equal(oversized.length, 2);
+  assert.ok(oversized[1].content.length <= 30);
+  assert.ok(oversized[1].content.endsWith('…'));
+});
+
+test('Markdown 渲染会转义 HTML，并把时间戳变成可点击跳转按钮', () => {
+  const html = core.renderInlineMarkdown(
+    '**结论** [03:21] 与 [1:03:21]，`x<y`，<script>alert(1)</script>，[官网](https://example.com/?a=1&b=2)，[坏链接](javascript:alert(1))',
+  );
+  assert.match(html, /<strong>结论<\/strong>/);
+  assert.match(html, /data-seek="201"[^>]*>03:21<\/button>/);
+  assert.match(html, /data-seek="3801"[^>]*>01:03:21<\/button>/);
+  assert.match(html, /<code>x&lt;y<\/code>/);
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(!html.includes('<script>'));
+  assert.match(html, /href="https:\/\/example\.com\/\?a=1&amp;b=2"/);
+  assert.ok(!html.includes('href="javascript:'));
+  assert.ok(html.includes('[坏链接](javascript:alert(1))'));
+});
+
+test('块级 Markdown 支持标题、列表、代码块和非法时间原样保留', () => {
+  const html = core.renderRichText(
+    '# 时间轴\n\n- 第一点 [00:05]\n- 第二点 [99:99]\n\n```html\n<b>x</b>\n```',
+  );
+  assert.match(html, /<h1>时间轴<\/h1>/);
+  assert.match(html, /<ul><li>第一点 <button[^>]+data-seek="5"/);
+  assert.ok(html.includes('[99:99]'));
+  assert.ok(html.includes('<pre><code>&lt;b&gt;x&lt;/b&gt;</code></pre>'));
+});
+
+test('DeepSeek 客户端按官方格式发送模型、消息和 Bearer Key', async () => {
+  let captured;
+  const client = new core.DeepSeekClient({
+    apiKey: 'sk-test-secret',
+    model: 'deepseek-reasoner',
+    transport: async (options) => {
+      captured = options;
+      return {
+        status: 200,
+        text: JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: '定位到 [00:10]。' } }],
+        }),
+      };
+    },
+  });
+
+  const answer = await client.chat([
+    { role: 'system', content: 'SYSTEM' },
+    { role: 'user', content: '问题' },
+  ]);
+  assert.equal(answer, '定位到 [00:10]。');
+  assert.equal(captured.url, core.DEEPSEEK_ENDPOINT);
+  assert.equal(captured.method, 'POST');
+  assert.equal(captured.headers.Authorization, 'Bearer sk-test-secret');
+  assert.equal(captured.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(captured.data), {
+    model: 'deepseek-reasoner',
+    messages: [
+      { role: 'system', content: 'SYSTEM' },
+      { role: 'user', content: '问题' },
+    ],
+    stream: false,
+  });
+});
+
+test('DeepSeek 客户端兼容数组形式 content，并把常见 HTTP 错误翻译成中文', async () => {
+  const arrayContentClient = new core.DeepSeekClient({
+    apiKey: 'sk-test',
+    transport: async () => ({
+      status: 200,
+      text: JSON.stringify({
+        choices: [{ message: { content: [{ type: 'text', text: '第一段' }, { text: '第二段' }] } }],
+      }),
+    }),
+  });
+  assert.equal(await arrayContentClient.chat([{ role: 'user', content: 'x' }]), '第一段第二段');
+
+  for (const [status, code] of [
+    [401, 'UNAUTHORIZED'],
+    [402, 'INSUFFICIENT_BALANCE'],
+    [429, 'RATE_LIMITED'],
+    [503, 'SERVER_ERROR'],
+  ]) {
+    const client = new core.DeepSeekClient({
+      apiKey: 'sk-test',
+      transport: async () => ({ status, text: '{"error":{"message":"server detail"}}' }),
+    });
+    await assert.rejects(
+      client.chat([{ role: 'user', content: 'x' }]),
+      (error) => error.code === code && error.status === status,
+    );
+  }
+});
+
+test('DeepSeek 客户端处理缺少 Key、已取消、网络错误、空返回和坏 JSON', async () => {
+  const missingKey = new core.DeepSeekClient({ apiKey: '', transport: async () => ({}) });
+  await assert.rejects(missingKey.chat([]), (error) => error.code === 'MISSING_API_KEY');
+
+  const controller = new AbortController();
+  controller.abort();
+  let called = false;
+  const aborted = new core.DeepSeekClient({
+    apiKey: 'sk-test',
+    transport: async () => {
+      called = true;
+      return {};
+    },
+  });
+  await assert.rejects(
+    aborted.chat([{ role: 'user', content: 'x' }], { signal: controller.signal }),
+    (error) => error.name === 'AbortError',
+  );
+  assert.equal(called, false);
+
+  const network = new core.DeepSeekClient({
+    apiKey: 'sk-test',
+    transport: async () => {
+      throw new TypeError('socket failed');
+    },
+  });
+  await assert.rejects(network.chat([{ role: 'user', content: 'x' }]), (error) => error.code === 'NETWORK_ERROR');
+
+  const empty = new core.DeepSeekClient({
+    apiKey: 'sk-test',
+    transport: async () => ({ status: 200, text: '{"choices":[]}' }),
+  });
+  await assert.rejects(empty.chat([{ role: 'user', content: 'x' }]), (error) => error.code === 'EMPTY_RESPONSE');
+
+  const invalid = new core.DeepSeekClient({
+    apiKey: 'sk-test',
+    transport: async () => ({ status: 200, text: 'not json' }),
+  });
+  await assert.rejects(invalid.chat([{ role: 'user', content: 'x' }]), (error) => error.code === 'INVALID_RESPONSE');
+});
+
+test('复用 Clipboard 脚本接口时按分 P 取 cid、优先中文字幕并补全 HTTPS', () => {
+  const viewPayload = {
+    code: 0,
+    data: {
+      bvid: 'BV1A3411z7V6',
+      title: '示例视频',
+      pages: [
+        { cid: 101, part: '第一 P' },
+        { cid: 202, part: '第二 P' },
+      ],
+    },
+  };
+  const playerPayload = {
+    code: 0,
+    data: {
+      subtitle: {
+        subtitles: [
+          {
+            lan: 'en-US',
+            lan_doc: 'English',
+            subtitle_url: '//aisubtitle.hdslb.com/en.json',
+          },
+          {
+            lan: 'zh-CN',
+            lan_doc: '中文（自动生成）',
+            subtitle_url: '//aisubtitle.hdslb.com/zh-v1.json',
+            subtitle_url_v2: '//subtitle.bilibili.com/zh-v2.json',
+          },
+        ],
+      },
+    },
+  };
+
+  const source = core.extractBilibiliSubtitleSource(viewPayload, playerPayload, 2);
+  assert.deepEqual(plain(source), {
+    bvid: 'BV1A3411z7V6',
+    title: '示例视频',
+    cid: 202,
+    part: 2,
+    pageTitle: '第二 P',
+    urls: [
+      'https://aisubtitle.hdslb.com/zh-v1.json',
+      'https://subtitle.bilibili.com/zh-v2.json',
+    ],
+    lan: 'zh-CN',
+    language: '中文（自动生成）',
+  });
+});
+
+test('自动字幕下载会按 Clipboard 的方法调用两个 B 站接口，并在主地址失败时使用 v2', async () => {
+  const calls = [];
+  const viewPayload = {
+    code: 0,
+    data: {
+      bvid: 'BV1A3411z7V6',
+      title: '示例视频',
+      pages: [
+        { cid: 101, part: '第一 P' },
+        { cid: 202, part: '第二 P' },
+      ],
+    },
+  };
+  const playerPayload = {
+    code: 0,
+    data: {
+      subtitle: {
+        subtitles: [
+          {
+            lan: 'zh-CN',
+            lan_doc: '中文',
+            subtitle_url: '//aisubtitle.hdslb.com/zh-v1.json',
+            subtitle_url_v2: '//subtitle.bilibili.com/zh-v2.json',
+          },
+        ],
+      },
+    },
+  };
+
+  const result = await core.fetchBilibiliSubtitle({
+    bvid: 'BV1A3411z7V6',
+    part: 2,
+    fetchImpl: async (url) => {
+      calls.push(url);
+      return {
+        ok: true,
+        json: async () => (url.includes('/x/web-interface/view') ? viewPayload : playerPayload),
+      };
+    },
+    gmJsonImpl: async (url) => {
+      calls.push(url);
+      if (url.endsWith('zh-v1.json')) throw new Error('v1 unavailable');
+      return {
+        body: [
+          { from: 0, to: 2.5, content: '第一句字幕' },
+          { from: 65, to: 68, content: '第二句字幕' },
+        ],
+      };
+    },
+  });
+
+  assert.equal(calls[0], 'https://api.bilibili.com/x/web-interface/view?bvid=BV1A3411z7V6');
+  assert.equal(calls[1], 'https://api.bilibili.com/x/player/wbi/v2?bvid=BV1A3411z7V6&cid=202');
+  assert.equal(calls[2], 'https://aisubtitle.hdslb.com/zh-v1.json');
+  assert.equal(calls[3], 'https://subtitle.bilibili.com/zh-v2.json');
+  assert.deepEqual(plain(result.subtitle.segments), [
+    { from: 0, to: 2.5, text: '第一句字幕' },
+    { from: 65, to: 68, text: '第二句字幕' },
+  ]);
+  assert.deepEqual(plain(result.meta), {
+    source: 'bilibili',
+    bvid: 'BV1A3411z7V6',
+    part: 2,
+    cid: 202,
+    lan: 'zh-CN',
+    language: '中文',
+  });
+  assert.equal(result.title, '示例视频');
+  assert.equal(result.pageTitle, '第二 P');
+});
+
+test('B 站字幕列表为空时给出可理解的失败原因', async () => {
+  const viewPayload = {
+    code: 0,
+    data: {
+      bvid: 'BV1A3411z7V6',
+      title: '无字幕视频',
+      pages: [{ cid: 101, part: '第一 P' }],
+    },
+  };
+  const playerPayload = { code: 0, data: { subtitle: { subtitles: [] } } };
+
+  await assert.rejects(
+    core.fetchBilibiliSubtitle({
+      bvid: 'BV1A3411z7V6',
+      part: 1,
+      fetchImpl: async (url) => ({
+        ok: true,
+        json: async () => (url.includes('/x/web-interface/view') ? viewPayload : playerPayload),
+      }),
+      gmJsonImpl: async () => {
+        throw new Error('should not download subtitle');
+      },
+    }),
+    (error) => error.code === 'NO_SUBTITLE' && /没有可用字幕/.test(error.message),
+  );
+});

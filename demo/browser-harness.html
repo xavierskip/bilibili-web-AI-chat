@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bili Video Chat · 浏览器集成测试</title>
+  <link id="__css-map__" rel="stylesheet" href="data:text/css,/*/light.css*/">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #f4f5f7;
+      color: #18191c;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    .mock-header {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      padding: 0 32px;
+      background: #fff;
+      border-bottom: 1px solid #e3e5e7;
+      color: #00aeec;
+      font-weight: 700;
+    }
+    #mirror-vdcon {
+      display: grid;
+      grid-template-columns: minmax(520px, 820px) 350px;
+      justify-content: center;
+      gap: 26px;
+      max-width: 1280px;
+      margin: 24px auto;
+      padding: 0 24px;
+    }
+    .video-title {
+      margin: 0 0 10px;
+      font-size: 20px;
+      line-height: 28px;
+    }
+    .video-meta {
+      margin-bottom: 14px;
+      color: #858b93;
+      font-size: 12px;
+    }
+    .player-mock {
+      height: 422px;
+      display: grid;
+      place-items: center;
+      border-radius: 8px 8px 0 0;
+      background: #17191c;
+      color: rgba(255, 255, 255, .5);
+      font-size: 13px;
+    }
+    .video-toolbar-container {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px;
+      background: #fff;
+      border-radius: 0 0 8px 8px;
+      border-top: 1px solid #eff0f1;
+    }
+    .video-toolbar-left-main {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+    .toolbar-left-item-wrap {
+      display: flex;
+      align-items: center;
+      white-space: nowrap;
+      color: #61666d;
+      font-size: 13px;
+    }
+    .mock-tool-icon {
+      width: 24px;
+      height: 24px;
+      display: inline-grid;
+      place-items: center;
+      margin-right: 6px;
+      border-radius: 8px;
+      background: #f1f2f3;
+      color: #61666d;
+      font-size: 12px;
+    }
+    .video-description {
+      margin-top: 18px;
+      padding: 16px;
+      border-radius: 8px;
+      background: #fff;
+      color: #61666d;
+      font-size: 13px;
+      line-height: 1.8;
+    }
+    .right-container-inner {
+      min-width: 0;
+    }
+    .up-panel-container {
+      height: 68px;
+      display: flex;
+      align-items: center;
+      margin-bottom: 12px;
+      padding: 0 12px;
+      border-radius: 8px;
+      background: #fff;
+    }
+    .mock-avatar {
+      width: 42px;
+      height: 42px;
+      margin-right: 10px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #00aeec, #6b62f5);
+    }
+    .up-name {
+      display: block;
+      margin-bottom: 3px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .up-note { color: #9499a0; font-size: 12px; }
+    .danmaku-box {
+      height: 320px;
+      border-radius: 8px;
+      background: #fff;
+    }
+    .danmaku-wrap { padding: 14px; color: #777; font-size: 13px; }
+    #test-output {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="app-v1">
+  <div id="biliMainHeader" style="min-height:64px">
+    <div class="mock-header bili-header bili-header--mini bili-header--fixed">bilibili · 本地集成测试页</div>
+  </div>
+  <main id="mirror-vdcon">
+    <section class="left-container">
+      <h1 class="video-title special-text-indent" data-title="合成测试视频：字幕定位">合成测试视频：字幕定位</h1>
+      <div class="video-meta">1.2 万播放 · 42 弹幕 · 2026-12-17</div>
+      <div id="bilibili-player">
+        <div class="player-mock">视频播放器占位（测试环境和真实 B 站布局相同）</div>
+      </div>
+      <video hidden muted preload="metadata"></video>
+      <div id="arc_toolbar_report" class="video-toolbar-container">
+        <div class="video-toolbar-left">
+          <div class="video-toolbar-left-main">
+            <div class="toolbar-left-item-wrap"><div class="video-like video-toolbar-left-item"><span class="mock-tool-icon">赞</span><span>3</span></div></div>
+            <div class="toolbar-left-item-wrap"><div class="video-coin video-toolbar-left-item"><span class="mock-tool-icon">币</span><span>1</span></div></div>
+            <div class="toolbar-left-item-wrap"><div class="video-fav video-toolbar-left-item"><span class="mock-tool-icon">藏</span><span>8</span></div></div>
+            <div class="toolbar-left-item-wrap"><div class="video-share-wrap video-toolbar-left-item"><div class="video-share"><span class="mock-tool-icon">享</span><span>2</span></div></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="video-description">这是用于验证油猴脚本按钮注入、右侧面板替换、字幕桥接、DeepSeek 请求格式和时间戳跳转的本地页面。</div>
+    </section>
+
+    <aside class="right-container">
+      <div class="right-container-inner">
+        <div class="up-panel-container">
+          <div class="mock-avatar"></div>
+          <div><a class="up-name">示例 UP 主</a><span class="up-note">3.2 万粉丝</span></div>
+        </div>
+        <div class="video-pod-above-modules">
+          <div class="video-pod-above-modules__inner">
+            <div id="danmukuBox" class="danmaku-box">
+              <div class="danmaku-wrap">原来的弹幕列表区域</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+  </div>
+  <pre id="test-output">running</pre>
+
+  <script>
+    window.__PREVIEW_THEME__ = new URLSearchParams(location.search).get('previewTheme');
+    if (!/^\/video\/BV/.test(location.pathname)) {
+      history.replaceState(null, '', '/video/BV1A3411z7V6/?p=1');
+    }
+    window.__gmStore = new Map([
+      ['bili-video-chat.settings.v1', JSON.stringify({ apiKey: 'sk-local-integration-test', model: 'deepseek-chat' })],
+    ]);
+    window.GM_getValue = (key, fallback) => (window.__gmStore.has(key) ? window.__gmStore.get(key) : fallback);
+    window.GM_setValue = (key, value) => window.__gmStore.set(key, value);
+    window.GM_deleteValue = (key) => window.__gmStore.delete(key);
+    window.__requests = [];
+    window.__seeked = null;
+    window.player = {
+      seek(seconds) {
+        window.__seeked = seconds;
+      },
+    };
+
+    const mockJsonResponse = (data, status = 200) => ({
+      status,
+      ok: status >= 200 && status < 300,
+      json: async () => data,
+      text: async () => JSON.stringify(data),
+    });
+
+    window.fetch = async (url, options = {}) => {
+      window.__requests.push({ url, options });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      if (url.includes('api.bilibili.com/x/web-interface/view')) {
+        const isNextVideo = url.includes('BV1NextDemo01');
+        return mockJsonResponse({
+          code: 0,
+          message: 'OK',
+          data: {
+            bvid: isNextVideo ? 'BV1NextDemo01' : 'BV1A3411z7V6',
+            title: isNextVideo ? '自动播放的下一个视频' : '合成测试视频：字幕定位',
+            pages: isNextVideo
+              ? [
+                  { cid: 701, part: 'P1 自动播放第一段' },
+                  { cid: 702, part: 'P2 自动播放第二段' },
+                ]
+              : [{ cid: 399107744, part: 'P1 合成测试' }],
+          },
+        });
+      }
+      if (url.includes('api.bilibili.com/x/player/wbi/v2')) {
+        const isNextVideo = url.includes('BV1NextDemo01');
+        return mockJsonResponse({
+          code: 0,
+          message: 'OK',
+          data: {
+            subtitle: {
+              subtitles: [
+                {
+                  lan: 'zh-CN',
+                  lan_doc: '中文',
+                  subtitle_url: isNextVideo
+                    ? '//aisubtitle.hdslb.com/next-subtitle.json'
+                    : '//aisubtitle.hdslb.com/mock-subtitle.json',
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (url.includes('aisubtitle.hdslb.com/mock-subtitle.json')) {
+        return mockJsonResponse({
+          body: [
+            { from: 0, to: 1.8, content: '欢迎来到测试视频。' },
+            { from: 2, to: 6.5, content: '关键点在于先定位字幕，再回到原视频观看。' },
+            { from: 65, to: 69, content: '最后，用连续对话追问细节。' },
+          ],
+        });
+      }
+      if (url.includes('aisubtitle.hdslb.com/next-subtitle.json')) {
+        return mockJsonResponse({
+          body: [
+            { from: 0, to: 2, content: '下一个视频的第一句。' },
+            { from: 3, to: 7, content: '自动播放切换后，字幕上下文已经刷新。' },
+          ],
+        });
+      }
+      if (url === 'https://api.deepseek.com/chat/completions') {
+        return mockJsonResponse({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: '结论在 [00:02]，这里是 **关键点**：\n\n- 第一条依据 [00:02]\n- 第二条补充 [00:05]',
+              },
+            },
+          ],
+        });
+      }
+      return mockJsonResponse({ error: { message: 'unexpected mock URL: ' + url } }, 404);
+    };
+  </script>
+  <script src="/bili-video-chat.user.js"></script>
+  <script>
+    (async () => {
+      const checks = [];
+      const check = (name, condition, detail = '') => {
+        checks.push({ name, passed: Boolean(condition), detail: String(detail) });
+      };
+      const waitFor = async (predicate, timeout = 2000) => {
+        const started = Date.now();
+        while (Date.now() - started < timeout) {
+          const value = predicate();
+          if (value) return value;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        return null;
+      };
+
+      try {
+        const entry = await waitFor(() => document.querySelector('.bili-video-chat-entry'));
+        check('转发按钮后追加“发问”按钮', Boolean(entry && entry.textContent.includes('发问')));
+        const entryWrap = document.getElementById('bili-video-chat-entry-wrap');
+        const shareWrap = document.querySelector('.video-share-wrap').closest('.toolbar-left-item-wrap');
+        const entryRect0 = entryWrap.getBoundingClientRect();
+        const shareRect0 = shareWrap.getBoundingClientRect();
+        check('发问按文档流排在工具栏最后一个按钮之后', Boolean(entryWrap && entryWrap.parentElement === shareWrap.parentElement && shareWrap.nextElementSibling === entryWrap && shareWrap.parentElement.lastElementChild === entryWrap && entryRect0.left >= shareRect0.right && Math.abs((entryRect0.top + entryRect0.height / 2) - (shareRect0.top + shareRect0.height / 2)) < 2));
+        check('浅色页面下入口自动使用浅色主题', entryWrap?.dataset.theme === 'light' && window.BiliVideoChat.getStatus().theme === 'light');
+
+        const header = document.getElementById('biliMainHeader');
+        const headerBar = header.querySelector('.mock-header');
+        const headerInlineStyle = header.getAttribute('style');
+        const headerBarClass = headerBar.className;
+        const danmaku = document.getElementById('danmukuBox');
+        const danmakuParent = danmaku.parentElement;
+        const danmakuMarkup = danmaku.innerHTML;
+        const danmakuInlineStyle = danmaku.getAttribute('style');
+        const scrollBeforeOpen = window.scrollY;
+
+        entry.click();
+        const host = await waitFor(() => document.getElementById('bili-video-chat-host'));
+        const root = host && host.shadowRoot;
+        const hostRect0 = host.getBoundingClientRect();
+        const danmakuRect0 = danmaku.getBoundingClientRect();
+        const playerRect0 = document.getElementById('bilibili-player').getBoundingClientRect();
+        const podInner0 = document.querySelector('.video-pod-above-modules__inner');
+        const uploaderRect0 = document.querySelector('.up-panel-container').getBoundingClientRect();
+        check('面板位于 UP 主信息之后、弹幕列表之前并按文档流下推弹幕', Boolean(host.parentElement === podInner0 && host.nextElementSibling === danmaku && uploaderRect0.bottom <= hostRect0.top && danmakuRect0.top >= hostRect0.bottom && Math.abs(hostRect0.width - danmakuRect0.width) < 1));
+        check('对话面板精确匹配 422px 的播放器高度', Math.abs(hostRect0.height - playerRect0.height) < 1 && hostRect0.height === 422, `${hostRect0.height} vs ${playerRect0.height}`);
+        document.querySelector('.player-mock').style.height = '380px';
+        const shrunkHeight = await waitFor(() => Math.abs(host.getBoundingClientRect().height - 380) < 1, 1000);
+        check('播放器缩到 380px 时面板不保留 440px 下限', Boolean(shrunkHeight) && host.style.height === '380px', host.style.height);
+        document.querySelector('.player-mock').style.height = '422px';
+        const restoredHeight = await waitFor(() => Math.abs(host.getBoundingClientRect().height - 422) < 1, 1000);
+        check('播放器恢复到 422px 时面板同步恢复', Boolean(restoredHeight) && host.style.height === '422px', host.style.height);
+        check('原弹幕容器保持显示且未被改写', Boolean(danmaku.isConnected && danmaku.parentElement === danmakuParent && danmaku.innerHTML === danmakuMarkup && danmaku.getAttribute('style') === danmakuInlineStyle && getComputedStyle(danmaku).display === 'block'));
+        check('打开面板不改变页面滚动位置', window.scrollY === scrollBeforeOpen, `${scrollBeforeOpen} -> ${window.scrollY}`);
+        check('B 站顶栏节点和原有样式保持不变', Boolean(header.isConnected && header.getAttribute('style') === headerInlineStyle && headerBar.className === headerBarClass && header.getBoundingClientRect().y === 0));
+        check('Shadow DOM 内创建聊天界面', Boolean(root && root.querySelector('.chat-panel')));
+        check('打开按钮同步 aria-expanded', entry.getAttribute('aria-expanded') === 'true');
+        check('浅色页面下聊天宿主使用浅色主题', host.dataset.theme === 'light' && getComputedStyle(root.querySelector('.chat-panel')).backgroundColor === 'rgb(255, 255, 255)');
+
+        const autoStatus = await waitFor(() => {
+          const current = window.BiliVideoChat.getStatus();
+          return current.subtitleReady && !current.subtitleLoading && current.subtitleSegments === 3 ? current : null;
+        }, 3000);
+        check('打开面板后自动获取当前视频字幕', Boolean(autoStatus), JSON.stringify(window.BiliVideoChat.getStatus()));
+        const subtitleRequestUrls = window.__requests.map((item) => item.url);
+        check('复用 Clipboard 脚本的视频信息与字幕列表接口', subtitleRequestUrls.some((url) => url.includes('/x/web-interface/view?bvid=BV1A3411z7V6')) && subtitleRequestUrls.some((url) => url.includes('/x/player/wbi/v2?bvid=BV1A3411z7V6&cid=399107744')));
+        check('字幕 CDN 地址会补全为 HTTPS', subtitleRequestUrls.includes('https://aisubtitle.hdslb.com/mock-subtitle.json'));
+
+        const bridgeResult = window.BiliVideoChat.setSubtitle({
+          body: [
+            { from: 0, to: 1.8, content: '欢迎来到测试视频。' },
+            { from: 2, to: 6.5, content: '关键点在于先定位字幕，再回到原视频观看。' },
+            { from: 65, to: 69, content: '最后，用连续对话追问细节。' },
+          ],
+        });
+        check('字幕桥接兼容 Clipboard 的 content 字段', bridgeResult.ready && bridgeResult.segments === 3, JSON.stringify(bridgeResult));
+        const readyStatus = await waitFor(() => {
+          const label = root.querySelector('.context-state')?.textContent || '';
+          return label.includes('已载入 3 条字幕') ? label : null;
+        });
+        check('界面状态更新为已载入字幕', Boolean(readyStatus), readyStatus || '未更新');
+        check('空状态出现推荐问题', root.querySelectorAll('.prompt-chip').length === 3);
+
+        const textarea = root.querySelector('#chat-input');
+        textarea.value = '关键点在哪里？';
+        textarea.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        const sendButton = root.querySelector('.send-button');
+        check('输入后发送按钮启用', !sendButton.disabled);
+        sendButton.click();
+
+        const assistantRow = await waitFor(
+          () => root.querySelector('.message-row.assistant') && !root.querySelector('.typing-row'),
+          3000,
+        );
+        check('模拟 DeepSeek 回答渲染为助手消息', Boolean(assistantRow));
+        check('回答中的粗体被安全渲染', Boolean(root.querySelector('.message-row.assistant strong')));
+        check('对话包含用户消息', root.querySelector('.message-row.user')?.textContent.includes('关键点在哪里？'));
+
+        const request = window.__requests.find((item) => item.url === 'https://api.deepseek.com/chat/completions');
+        const requestBody = request ? JSON.parse(request.options.body) : null;
+        const systemMessage = requestBody?.messages?.[0]?.content || '';
+        const userMessage = requestBody?.messages?.[requestBody.messages.length - 1]?.content || '';
+        check('请求发往 DeepSeek chat completions', request?.url === 'https://api.deepseek.com/chat/completions', request?.url);
+        check('请求携带 Bearer API Key', request?.options?.headers?.Authorization === 'Bearer sk-local-integration-test');
+        check('请求模型为设置中的模型', requestBody?.model === 'deepseek-chat', requestBody?.model);
+        check('system 包含基础规则', systemMessage.includes('时间必须来自字幕'));
+        check('system 包含视频标题和 BV 号', systemMessage.includes('合成测试视频：字幕定位') && systemMessage.includes('BV1A3411z7V6'));
+        check('system 包含带时间戳字幕', systemMessage.includes('[00:02] 关键点在于先定位字幕，再回到原视频观看。'));
+        check('最近一轮用户问题位于消息末尾', userMessage === '关键点在哪里？', userMessage);
+
+        const timestampButton = root.querySelector('.timestamp-chip[data-seek="2"]');
+        check('回答中的 [00:02] 渲染为可点击按钮', Boolean(timestampButton));
+        timestampButton.click();
+        check('点击时间戳调用播放器 seek(2)', window.__seeked === 2, String(window.__seeked));
+
+        const conversationEntry = [...window.__gmStore.entries()].find(([key]) =>
+          key.startsWith('bili-video-chat.conversation.v1:BV1A3411z7V6:p1'),
+        );
+        const storedConversation = conversationEntry ? JSON.parse(conversationEntry[1]) : null;
+        check('对话按视频写入油猴存储', storedConversation?.messages?.length === 2, JSON.stringify(storedConversation));
+
+        root.querySelector('[data-action="settings"]').click();
+        const settingsInput = root.querySelector('#setting-api-key');
+        check('设置页显示已保存的 API Key 与模型', settingsInput?.value === 'sk-local-integration-test' && root.querySelector('#setting-model')?.value === 'deepseek-chat');
+        root.querySelector('[data-action="cancel-settings"]').click();
+        check('取消设置后回到对话界面', !root.querySelector('.settings-layer') && Boolean(root.querySelector('.message-row.assistant')));
+
+        const themeLink = document.getElementById('__css-map__');
+        themeLink.setAttribute('href', 'data:text/css,/*/dark.css*/');
+        const darkApplied = await waitFor(
+          () => host.dataset.theme === 'dark' && entryWrap.dataset.theme === 'dark',
+          1000,
+        );
+        const darkPanel = root.querySelector('.chat-panel');
+        check('B 站切换到深色 CSS 后聊天宿主与入口同步切换', Boolean(darkApplied) && window.BiliVideoChat.getStatus().theme === 'dark');
+        check('深色模式下聊天面板使用深色背景和文字', getComputedStyle(darkPanel).backgroundColor === 'rgb(23, 24, 26)' && getComputedStyle(darkPanel).color === 'rgb(231, 233, 235)');
+        themeLink.setAttribute('href', 'data:text/css,/*/light.css*/');
+        const lightRestored = await waitFor(
+          () => host.dataset.theme === 'light' && entryWrap.dataset.theme === 'light' && getComputedStyle(root.querySelector('.chat-panel')).backgroundColor === 'rgb(255, 255, 255)',
+          1000,
+        );
+        check('B 站切回浅色 CSS 后聊天界面恢复浅色', Boolean(lightRestored) && getComputedStyle(root.querySelector('.chat-panel')).backgroundColor === 'rgb(255, 255, 255)');
+
+        const closeButton = root.querySelector('[data-action="close"]');
+        closeButton.click();
+        check('关闭后宿主隐藏', host.hidden === true);
+        check('关闭后原弹幕节点与样式始终未变', Boolean(danmaku.isConnected && danmaku.parentElement === danmakuParent && danmaku.innerHTML === danmakuMarkup && danmaku.getAttribute('style') === danmakuInlineStyle));
+        check('关闭后 B 站顶栏仍保持不变', Boolean(header.isConnected && header.getAttribute('style') === headerInlineStyle && headerBar.className === headerBarClass));
+        check('关闭后入口 aria-expanded 复位', entry.getAttribute('aria-expanded') === 'false');
+
+        entry.click();
+        check('重新打开后保留同一视频的对话', Boolean(root.querySelector('.message-row.assistant')));
+        const status = window.BiliVideoChat.getStatus();
+        check('桥接状态可被现有脚本读取', status.subtitleReady && !status.subtitleLoading && status.messages === 2 && status.model === 'deepseek-chat');
+
+        // 模拟 B 站自动播放：URL、工具栏、右侧栏和标题都由站点刷新，面板保持打开。
+        history.pushState({}, '', '/video/BV1NextDemo01/?p=2');
+        const toolbarMain = document.querySelector('.video-toolbar-left-main');
+        toolbarMain.innerHTML = [
+          '<div class="toolbar-left-item-wrap"><div class="video-like video-toolbar-left-item"><span class="mock-tool-icon">赞</span><span>0</span></div></div>',
+          '<div class="toolbar-left-item-wrap"><div class="video-coin video-toolbar-left-item"><span class="mock-tool-icon">币</span><span>0</span></div></div>',
+          '<div class="toolbar-left-item-wrap"><div class="video-fav video-toolbar-left-item"><span class="mock-tool-icon">藏</span><span>0</span></div></div>',
+          '<div class="toolbar-left-item-wrap"><div class="video-share-wrap video-toolbar-left-item"><div class="video-share"><span class="mock-tool-icon">享</span><span>0</span></div></div></div>',
+        ].join('');
+        const rightInner = document.querySelector('.video-pod-above-modules__inner');
+        rightInner.innerHTML = '<div id="danmukuBox" class="danmaku-box"><div class="danmaku-wrap">下一个视频刷新后的弹幕容器</div></div>';
+        const nextTitle = '自动播放的下一个视频';
+        const titleElement = document.querySelector('h1.video-title');
+        titleElement.textContent = nextTitle;
+        titleElement.setAttribute('data-title', nextTitle);
+
+        const nextStatus = await waitFor(() => {
+          const current = window.BiliVideoChat.getStatus();
+          return current.pageKey === 'BV1NextDemo01:p2' && current.panelOpen && current.subtitleReady && !current.subtitleLoading && current.subtitleSegments === 2 && current.messages === 0
+            ? current
+            : null;
+        }, 4000);
+        check('自动播放换视频后 URL 与会话切换到新 BV/分 P', Boolean(nextStatus), JSON.stringify(window.BiliVideoChat.getStatus()));
+        const newEntry = document.querySelector('.bili-video-chat-entry');
+        const newEntryWrap = document.getElementById('bili-video-chat-entry-wrap');
+        const newShareWrap = document.querySelector('.video-share-wrap').closest('.toolbar-left-item-wrap');
+        const newEntryRect = newEntry.getBoundingClientRect();
+        const newShareRect = newShareWrap.getBoundingClientRect();
+        check('工具栏刷新后在新行末重新追加唯一入口', Boolean(newEntry && newEntry !== entry && document.querySelectorAll('.bili-video-chat-entry').length === 1 && newEntryWrap?.parentElement === newShareWrap.parentElement && newShareWrap.nextElementSibling === newEntryWrap && newShareWrap.parentElement.lastElementChild === newEntryWrap && newEntryRect.left >= newShareRect.right));
+        const newDanmaku = document.getElementById('danmukuBox');
+        const newHostRect = host.getBoundingClientRect();
+        const newDanmakuRect = newDanmaku.getBoundingClientRect();
+        const newPlayerRect = document.getElementById('bilibili-player').getBoundingClientRect();
+        const podInnerNext = document.querySelector('.video-pod-above-modules__inner');
+        const uploaderRectNext = document.querySelector('.up-panel-container').getBoundingClientRect();
+        check('右侧栏刷新后聊天面板仍在 UP 主信息与弹幕之间并保持播放器高度', Boolean(host.isConnected && !host.hidden && host.parentElement === podInnerNext && host.nextElementSibling === newDanmaku && newDanmaku && newDanmaku.style.display !== 'none' && uploaderRectNext.bottom <= newHostRect.top && newDanmakuRect.top >= newHostRect.bottom && newHostRect.height >= newPlayerRect.height));
+        const nextRequestUrls = window.__requests.map((item) => item.url);
+        check('自动播放后自动请求新分 P 的字幕', nextRequestUrls.some((url) => url.includes('/x/web-interface/view?bvid=BV1NextDemo01')) && nextRequestUrls.some((url) => url.includes('/x/player/wbi/v2?bvid=BV1NextDemo01&cid=702')) && nextRequestUrls.includes('https://aisubtitle.hdslb.com/next-subtitle.json'));
+        check('自动播放后清空旧对话并显示新字幕状态', root.querySelectorAll('.message-row').length === 0 && root.querySelectorAll('.prompt-chip').length === 3 && root.querySelector('.context-state')?.textContent.includes('已载入 2 条字幕'));
+
+        const nextTextarea = root.querySelector('#chat-input');
+        nextTextarea.value = '下一个视频讲了什么？';
+        nextTextarea.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        root.querySelector('.send-button').click();
+        const nextAssistant = await waitFor(
+          () => root.querySelector('.message-row.assistant') && !root.querySelector('.typing-row'),
+          3000,
+        );
+        const deepSeekRequests = window.__requests.filter((item) => item.url === 'https://api.deepseek.com/chat/completions');
+        const nextRequestBody = deepSeekRequests.length >= 2 ? JSON.parse(deepSeekRequests[deepSeekRequests.length - 1].options.body) : null;
+        const nextSystemMessage = nextRequestBody?.messages?.[0]?.content || '';
+        check('新视频提问使用新标题和新字幕，而非上一视频上下文', Boolean(nextAssistant) && nextSystemMessage.includes(nextTitle) && nextSystemMessage.includes('[00:03] 自动播放切换后，字幕上下文已经刷新。') && !nextSystemMessage.includes('[00:02] 关键点在于先定位字幕'));
+
+        const nextConversationEntry = [...window.__gmStore.entries()].find(([key]) =>
+          key.startsWith('bili-video-chat.conversation.v1:BV1NextDemo01:p2'),
+        );
+        const storedNextConversation = nextConversationEntry ? JSON.parse(nextConversationEntry[1]) : null;
+        check('新视频对话写入独立的 BV/分 P 存储', storedNextConversation?.messages?.length === 2);
+      } catch (error) {
+        checks.push({ name: '测试运行异常', passed: false, detail: error && error.stack ? error.stack : String(error) });
+      }
+
+      if (window.__PREVIEW_THEME__ === 'dark') {
+        document.getElementById('__css-map__').setAttribute('href', 'data:text/css,/*/dark.css*/');
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+
+      const failed = checks.filter((item) => !item.passed).length;
+      const result = { passed: checks.length - failed, failed, checks };
+      document.getElementById('test-output').textContent = JSON.stringify(result, null, 2);
+      document.body.dataset.testStatus = failed === 0 ? 'passed' : 'failed';
+      document.title = failed === 0 ? 'PASS · Bili Video Chat 集成测试' : `FAIL (${failed}) · Bili Video Chat 集成测试`;
+    })();
+  </script>
+</body>
+</html>
