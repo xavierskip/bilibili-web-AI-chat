@@ -31,6 +31,7 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.match(source, /@connect\s+api\.deepseek\.com/);
   assert.match(source, /@connect\s+aisubtitle\.hdslb\.com/);
   assert.match(source, /@connect\s+subtitle\.bilibili\.com/);
+  assert.match(source, /@connect\s+\*/);
   assert.match(source, /@grant\s+GM_xmlhttpRequest/);
   assert.ok(source.includes("document.querySelector('#arc_toolbar_report .video-toolbar-left-main"));
   assert.ok(source.includes('toolbar.appendChild(this.entryWrap)'));
@@ -39,6 +40,8 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(source.includes('HYDRATION_SETTLE_MS'));
   assert.ok(source.includes("header.querySelector('.bili-header__menu, .bili-header--mini, .bili-header--fixed')"));
   assert.ok(source.includes('<span>发问</span>'));
+  assert.ok(source.includes('class="settings-version"'));
+  assert.ok(source.includes('escapeHtml(APP_VERSION)'));
   assert.ok(source.includes('Math.ceil(playerRect.height)'));
   assert.ok(!source.includes('Math.max(440'));
   assert.ok(source.includes('this.syncPanelDimensions();'));
@@ -205,7 +208,75 @@ test('系统提示词包含规则、视频信息和带时间戳字幕', () => {
   assert.match(context.content, /BV 号：BV1A3411z7V6/);
   assert.match(context.content, /标题：示例视频/);
   assert.match(context.content, /\[03:21\] 第一个问题是可复现性。/);
+  assert.match(context.content, /<!-- follow-ups: \[/);
   assert.equal(context.transcript.truncated, false);
+
+  const withoutFollowUps = core.buildSystemContext({
+    videoInfo: { title: '示例视频' },
+    subtitle,
+    followUpsEnabled: false,
+  });
+  assert.ok(!withoutFollowUps.content.includes('follow-ups'));
+});
+
+test('助手回答协议会提取最多 3 个后续问题并隐藏标记', () => {
+  const parsed = core.parseAssistantResponse(
+    '视频在 [00:02] 给出了核心结论。\n\n<!-- follow-ups: ["核心结论是什么？", "有哪些例子？", "前后观点如何呼应？", "第四个应被忽略"] -->',
+  );
+  assert.equal(parsed.content, '视频在 [00:02] 给出了核心结论。');
+  assert.deepEqual(plain(parsed.suggestions), ['核心结论是什么？', '有哪些例子？', '前后观点如何呼应？']);
+
+  const fenced = core.parseAssistantResponse(
+    '回答正文\n\n```html\n<!-- follow-ups: ["继续追问一", "继续追问二"] -->\n```',
+  );
+  assert.equal(fenced.content, '回答正文');
+  assert.deepEqual(plain(fenced.suggestions), ['继续追问一', '继续追问二']);
+});
+
+test('后续问题支持对象格式、去重、宽松解析与默认兜底', () => {
+  const objectPayload = core.parseAssistantResponse(
+    '正文\n<follow-ups>{"suggestions":["问题甲","问题甲","问题乙"]}</follow-ups>',
+  );
+  assert.deepEqual(plain(objectPayload.suggestions), ['问题甲', '问题乙']);
+
+  const loosePayload = core.parseAssistantResponse(
+    "正文\n<!-- follow-ups: ['宽松问题一', '宽松问题二'] -->",
+  );
+  assert.equal(loosePayload.suggestions.length, 2);
+
+  const fallback = core.parseAssistantResponse('模型忘记输出建议标记。');
+  assert.equal(fallback.content, '模型忘记输出建议标记。');
+  assert.equal(fallback.suggestions.length, 3);
+  assert.deepEqual(plain(fallback.suggestions), plain(core.DEFAULT_FOLLOW_UP_SUGGESTIONS));
+
+  const single = core.ensureFollowUpSuggestions(['只有一个问题']);
+  assert.equal(single.length, 3);
+  assert.equal(single[0], '只有一个问题');
+
+  const disabled = core.parseAssistantResponse(
+    '正文\n<!-- follow-ups: ["不应保留"] -->',
+    { includeSuggestions: false },
+  );
+  assert.equal(disabled.content, '正文');
+  assert.deepEqual(plain(disabled.suggestions), []);
+});
+
+test('消息存储保留后续问题，但发送给模型时只包含 role 和 content', () => {
+  const history = [
+    { role: 'user', content: '先问一个问题' },
+    {
+      role: 'assistant',
+      content: '回答',
+      suggestions: ['追问一', '追问二', '追问三'],
+    },
+    { role: 'user', content: '继续' },
+  ];
+  const stored = core.sanitizeMessages(history);
+  assert.deepEqual(plain(stored[1].suggestions), ['追问一', '追问二', '追问三']);
+
+  const request = core.buildRequestMessages('SYSTEM', history);
+  assert.deepEqual(plain(request[2]), { role: 'assistant', content: '回答' });
+  assert.ok(!Object.prototype.hasOwnProperty.call(request[2], 'suggestions'));
 });
 
 test('超长字幕按完整句子截断并明确标记覆盖范围', () => {
@@ -313,6 +384,57 @@ test('DeepSeek 客户端按官方格式发送模型、消息和 Bearer Key', asy
     ],
     stream: false,
   });
+});
+
+test('API Endpoint 支持服务商预设、根地址补全、自定义模型与非法协议拒绝', () => {
+  assert.equal(
+    core.normalizeApiEndpoint('https://api.deepseek.com'),
+    'https://api.deepseek.com/chat/completions',
+  );
+  assert.equal(
+    core.normalizeApiEndpoint('https://api.moonshot.cn/v1'),
+    'https://api.moonshot.cn/v1/chat/completions',
+  );
+  assert.equal(
+    core.normalizeApiEndpoint('https://open.bigmodel.cn/api/paas/v4'),
+    'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+  );
+  assert.equal(
+    core.normalizeApiEndpoint('https://proxy.example.test/custom/chat/completions?tenant=1'),
+    'https://proxy.example.test/custom/chat/completions?tenant=1',
+  );
+  assert.equal(core.normalizeApiEndpoint('javascript:alert(1)'), '');
+  assert.equal(core.normalizeApiEndpoint('not a url'), '');
+
+  assert.equal(core.detectApiPresetId('https://api.deepseek.com/chat/completions'), 'deepseek');
+  assert.equal(core.detectApiPresetId('https://api.moonshot.cn/v1/chat/completions'), 'kimi');
+  assert.equal(core.detectApiPresetId('https://open.bigmodel.cn/api/paas/v4/chat/completions'), 'glm');
+  assert.equal(core.detectApiPresetId('https://api.example.test/v1/chat/completions'), 'custom');
+  assert.equal(core.getApiServiceLabel('https://api.example.test/v1/chat/completions'), 'api.example.test');
+  assert.equal(core.getApiServiceLabel('https://api.moonshot.cn/v1/chat/completions'), 'Kimi / Moonshot');
+});
+
+test('OpenAI 兼容客户端会把自定义 Endpoint 和模型原样用于请求', async () => {
+  let captured;
+  const client = new core.OpenAICompatibleClient({
+    apiKey: 'sk-custom',
+    endpoint: 'https://api.example.test/v1',
+    model: 'custom-model-2026',
+    transport: async (options) => {
+      captured = options;
+      return {
+        status: 200,
+        text: JSON.stringify({ choices: [{ message: { content: '自定义接口回答' } }] }),
+      };
+    },
+  });
+
+  const answer = await client.chat([{ role: 'user', content: '测试' }]);
+  assert.equal(answer, '自定义接口回答');
+  assert.equal(captured.url, 'https://api.example.test/v1/chat/completions');
+  assert.equal(captured.serviceName, 'api.example.test');
+  assert.equal(JSON.parse(captured.data).model, 'custom-model-2026');
+  assert.equal(captured.headers.Authorization, 'Bearer sk-custom');
 });
 
 test('DeepSeek 客户端兼容数组形式 content，并把常见 HTTP 错误翻译成中文', async () => {

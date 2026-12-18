@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         B站视频 AI 对话（DeepSeek）
+// @name         B站视频 AI 对话
 // @namespace    https://github.com/local/bili-video-chat
-// @version      0.6.0
-// @description  在 B 站视频页与 DeepSeek 围绕视频字幕持续对话，并点击时间戳跳转到对应画面。
+// @version      0.8.1
+// @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       Bili Subtitle
 // @match        https://www.bilibili.com/video/*
 // @run-at       document-idle
@@ -14,18 +14,21 @@
 // @connect      api.deepseek.com
 // @connect      aisubtitle.hdslb.com
 // @connect      subtitle.bilibili.com
+// @connect      *
 // @noframes
 // ==/UserScript==
 
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.6.0';
+  const APP_VERSION = '0.8.1';
   const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
+  const DEFAULT_MODEL = 'deepseek-chat';
   const BILIBILI_VIEW_API = 'https://api.bilibili.com/x/web-interface/view';
   const BILIBILI_PLAYER_API = 'https://api.bilibili.com/x/player/wbi/v2';
   const REQUEST_TIMEOUT_MS = 120000;
   const MAX_USER_INPUT = 4000;
+  const MAX_FOLLOW_UP_OPTIONS = 3;
   const MAX_TRANSCRIPT_CHARS = 48000;
   const MAX_HISTORY_CHARS = 16000;
   const MAX_STORED_MESSAGES = 60;
@@ -35,9 +38,40 @@
     settings: 'bili-video-chat.settings.v1',
     conversationPrefix: 'bili-video-chat.conversation.v1:',
   };
-  const MODELS = [
-    { id: 'deepseek-chat', label: 'deepseek-chat（通用对话）' },
-    { id: 'deepseek-reasoner', label: 'deepseek-reasoner（深度推理）' },
+  const API_PRESETS = [
+    {
+      id: 'deepseek',
+      label: 'DeepSeek（默认）',
+      endpoint: DEEPSEEK_ENDPOINT,
+      model: DEFAULT_MODEL,
+      models: ['deepseek-chat', 'deepseek-reasoner'],
+    },
+    {
+      id: 'kimi',
+      label: 'Kimi / Moonshot',
+      endpoint: 'https://api.moonshot.cn/v1/chat/completions',
+      model: 'moonshot-v1-8k',
+      models: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'],
+    },
+    {
+      id: 'glm',
+      label: '智谱 GLM',
+      endpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+      model: 'glm-4-plus',
+      models: ['glm-4-plus', 'glm-4-air', 'glm-4-flash'],
+    },
+    {
+      id: 'custom',
+      label: '自定义 OpenAI 兼容接口',
+      endpoint: '',
+      model: '',
+      models: [],
+    },
+  ];
+  const DEFAULT_FOLLOW_UP_SUGGESTIONS = [
+    '视频里哪一部分最值得优先观看？',
+    '这些观点之间有什么联系？',
+    '这个视频还有哪些值得注意的细节？',
   ];
   const BASE_SYSTEM_PROMPT = `你是“问视频”助手，帮助用户理解和检索当前 B 站视频的内容。
 
@@ -59,6 +93,63 @@
       .replace(/\u00a0/g, ' ')
       .replace(/[ \t]+/g, ' ')
       .trim();
+  }
+
+  function normalizeApiEndpoint(value) {
+    const raw = cleanText(value);
+    if (!raw) return '';
+    let url;
+    try {
+      url = new URL(raw);
+    } catch (_error) {
+      return '';
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    let path = url.pathname.replace(/\/+$/, '');
+    if (
+      !path ||
+      /\/v\d+(?:beta\d*)?$/i.test(path) ||
+      /^\/api\/paas\/v\d+$/i.test(path)
+    ) {
+      path = `${path}/chat/completions`;
+    }
+    url.pathname = path;
+    return url.toString();
+  }
+
+  function getApiPreset(presetId) {
+    return API_PRESETS.find((preset) => preset.id === presetId) || API_PRESETS[0];
+  }
+
+  function detectApiPresetId(endpoint) {
+    const normalized = normalizeApiEndpoint(endpoint);
+    if (!normalized) return 'custom';
+    let hostname = '';
+    try {
+      hostname = new URL(normalized).hostname.toLowerCase();
+    } catch (_error) {
+      return 'custom';
+    }
+    const matched = API_PRESETS.find((preset) => {
+      if (preset.id === 'custom' || !preset.endpoint) return false;
+      if (normalized === preset.endpoint) return true;
+      try {
+        return new URL(preset.endpoint).hostname.toLowerCase() === hostname;
+      } catch (_error) {
+        return false;
+      }
+    });
+    return matched ? matched.id : 'custom';
+  }
+
+  function getApiServiceLabel(endpoint) {
+    const preset = getApiPreset(detectApiPresetId(endpoint));
+    if (preset.id !== 'custom') return preset.label.replace(/（默认）$/, '');
+    try {
+      return new URL(normalizeApiEndpoint(endpoint) || endpoint).hostname;
+    } catch (_error) {
+      return '模型服务';
+    }
   }
 
   function escapeHtml(value) {
@@ -295,6 +386,7 @@
     videoInfo = {},
     subtitle = {},
     maxTranscriptChars = MAX_TRANSCRIPT_CHARS,
+    followUpsEnabled = true,
   } = {}) {
     const transcript = buildTranscript(subtitle, maxTranscriptChars);
     const transcriptParts = [];
@@ -310,11 +402,22 @@
       transcriptParts.push('（当前没有可用字幕。）');
     }
 
-    const content = [
+    const sections = [
       cleanText(basePrompt),
       `## 当前视频信息\n${formatVideoInfo(videoInfo)}`,
       `## 字幕资料\n${transcriptParts.join('\n\n')}`,
-    ].join('\n\n');
+    ];
+    if (followUpsEnabled) {
+      sections.push(`## 后续问题选项
+完成回答后，在正文末尾另起一行，严格输出一个 HTML 注释形式的 JSON 数组，最多 ${MAX_FOLLOW_UP_OPTIONS} 个，最少 2 个：
+<!-- follow-ups: ["问题一", "问题二", "问题三"] -->
+
+要求：
+- 选项必须结合当前问题和视频内容，是用户接下来最可能点击追问的简短中文问题，每条不超过 30 字。
+- 选项之间要有差异，不要换一种说法重复同一个问题，也不要写编号。
+- 这个标记只用于界面解析，不要在正文中解释或再次提到它。`);
+    }
+    const content = sections.join('\n\n');
 
     return {
       content,
@@ -327,8 +430,105 @@
     return buildSystemContext(options).content;
   }
 
-  function sanitizeMessages(messages) {
+  function normalizeFollowUpSuggestions(values, maxOptions = MAX_FOLLOW_UP_OPTIONS) {
+    if (!Array.isArray(values)) return [];
+    const result = [];
+    const seen = new Set();
+    for (const value of values) {
+      if (typeof value !== 'string') continue;
+      const text = cleanText(value)
+        .replace(/^(?:[-*•]\s*|\d+[.、)]\s*)/, '')
+        .replace(/^["'“]|["'”]$/g, '')
+        .trim()
+        .slice(0, 80);
+      if (!text) continue;
+      const key = text.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(text);
+      if (result.length >= maxOptions) break;
+    }
+    return result;
+  }
+
+  function ensureFollowUpSuggestions(suggestions, maxOptions = MAX_FOLLOW_UP_OPTIONS) {
+    const normalized = normalizeFollowUpSuggestions(suggestions, maxOptions);
+    if (normalized.length >= 2) return normalized;
+    return normalizeFollowUpSuggestions(
+      [...normalized, ...DEFAULT_FOLLOW_UP_SUGGESTIONS],
+      Math.min(maxOptions, Math.max(2, normalized.length + DEFAULT_FOLLOW_UP_SUGGESTIONS.length)),
+    );
+  }
+
+  function parseAssistantResponse(rawText, options = {}) {
+    const includeSuggestions = options.includeSuggestions !== false;
+    let content = String(rawText == null ? '' : rawText).replace(/\r\n?/g, '\n').trim();
+    let payload = null;
+    const commentMarker = /<!--\s*(?:bili-video-chat:)?follow-ups\s*:\s*([\s\S]*?)\s*-->/i;
+    const tagMarker = /<(?:bili-video-chat:)?follow-ups>\s*([\s\S]*?)<\/(?:bili-video-chat:)?follow-ups>/i;
+
+    const consumeMarker = (text) => {
+      const match = text.match(commentMarker) || text.match(tagMarker);
+      if (!match) return { text, payload: null };
+      const nextPayload = match[1].trim();
+      return {
+        text: text.replace(match[0], '').replace(/\n{3,}/g, '\n\n').trim(),
+        payload: nextPayload,
+      };
+    };
+
+    // 兼容模型给标记套上 ```html / ```json 代码围栏的情况。
+    content = content.replace(/```(?:html|json|text)?\s*([\s\S]*?)```/gi, (whole, inner) => {
+      if (!/follow-ups/i.test(inner)) return whole;
+      const consumed = consumeMarker(inner);
+      if (consumed.payload !== null) {
+        payload = consumed.payload;
+        return '';
+      }
+      return whole;
+    });
+    content = content.replace(/\n{3,}/g, '\n\n').trim();
+
+    if (payload === null) {
+      const consumed = consumeMarker(content);
+      content = consumed.text;
+      payload = consumed.payload;
+    } else {
+      const consumed = consumeMarker(content);
+      content = consumed.text;
+    }
+
+    let parsedSuggestions = [];
+    if (payload !== null) {
+      const cleanedPayload = payload
+        .replace(/^```(?:json|html|text)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      try {
+        const parsed = JSON.parse(cleanedPayload);
+        const list = Array.isArray(parsed)
+          ? parsed
+          : parsed && (parsed.suggestions || parsed.followUps || parsed.follow_ups || parsed.questions);
+        parsedSuggestions = normalizeFollowUpSuggestions(list);
+      } catch (_error) {
+        const quoted = [...cleanedPayload.matchAll(/["'“]([^"'”\n]{2,80})["'”]/g)].map((match) => match[1]);
+        parsedSuggestions = normalizeFollowUpSuggestions(
+          quoted.length
+            ? quoted
+            : cleanedPayload.split(/[\n,，]+/).map((item) => item.trim()),
+        );
+      }
+    }
+
+    return {
+      content: content.trim(),
+      suggestions: includeSuggestions ? ensureFollowUpSuggestions(parsedSuggestions) : [],
+    };
+  }
+
+  function sanitizeMessages(messages, options = {}) {
     if (!Array.isArray(messages)) return [];
+    const preserveSuggestions = options.preserveSuggestions !== false;
     return messages
       .filter(
         (message) =>
@@ -337,7 +537,14 @@
           typeof message.content === 'string' &&
           message.content.trim(),
       )
-      .map((message) => ({ role: message.role, content: message.content }));
+      .map((message) => {
+        const sanitized = { role: message.role, content: message.content };
+        if (preserveSuggestions && message.role === 'assistant' && Array.isArray(message.suggestions)) {
+          const suggestions = normalizeFollowUpSuggestions(message.suggestions);
+          if (suggestions.length) sanitized.suggestions = suggestions;
+        }
+        return sanitized;
+      });
   }
 
   function buildRequestMessages(systemMessage, history, options = {}) {
@@ -345,7 +552,7 @@
       Number.isFinite(options.maxHistoryChars) && options.maxHistoryChars > 0
         ? options.maxHistoryChars
         : MAX_HISTORY_CHARS;
-    const messages = sanitizeMessages(history);
+    const messages = sanitizeMessages(history, { preserveSuggestions: false });
     const selected = [];
     let totalChars = 0;
 
@@ -512,14 +719,15 @@
     return error;
   }
 
-  class DeepSeekError extends Error {
+  class ApiClientError extends Error {
     constructor(message, code = 'UNKNOWN', status = 0) {
       super(message);
-      this.name = 'DeepSeekError';
+      this.name = 'ApiClientError';
       this.code = code;
       this.status = status;
     }
   }
+  const DeepSeekError = ApiClientError;
 
   function extractApiMessage(rawText) {
     if (!rawText) return '';
@@ -548,25 +756,25 @@
     return '';
   }
 
-  function deepSeekHttpError(status, rawText) {
+  function apiHttpError(status, rawText, serviceName = '模型服务') {
     const serviceMessage = extractApiMessage(rawText);
     if (status === 400) {
-      return new DeepSeekError(`请求参数有误${serviceMessage ? `：${serviceMessage}` : '。'}`, 'BAD_REQUEST', status);
+      return new ApiClientError(`请求参数有误${serviceMessage ? `：${serviceMessage}` : '。'}`, 'BAD_REQUEST', status);
     }
     if (status === 401) {
-      return new DeepSeekError('DeepSeek API Key 无效或未授权，请在设置中检查。', 'UNAUTHORIZED', status);
+      return new ApiClientError(`${serviceName} API Key 无效或未授权，请在设置中检查。`, 'UNAUTHORIZED', status);
     }
     if (status === 402) {
-      return new DeepSeekError('DeepSeek 账户余额不足，请充值或更换 API Key。', 'INSUFFICIENT_BALANCE', status);
+      return new ApiClientError(`${serviceName} 账户余额不足，请充值或更换 API Key。`, 'INSUFFICIENT_BALANCE', status);
     }
     if (status === 429) {
-      return new DeepSeekError('DeepSeek 请求过于频繁，请稍后再试。', 'RATE_LIMITED', status);
+      return new ApiClientError(`${serviceName} 请求过于频繁，请稍后再试。`, 'RATE_LIMITED', status);
     }
     if (status >= 500) {
-      return new DeepSeekError('DeepSeek 服务暂时不可用，请稍后重试。', 'SERVER_ERROR', status);
+      return new ApiClientError(`${serviceName} 服务暂时不可用，请稍后重试。`, 'SERVER_ERROR', status);
     }
-    return new DeepSeekError(
-      `DeepSeek 请求失败（HTTP ${status || '未知'}）${serviceMessage ? `：${serviceMessage}` : '。'}`,
+    return new ApiClientError(
+      `${serviceName} 请求失败（HTTP ${status || '未知'}）${serviceMessage ? `：${serviceMessage}` : '。'}`,
       'HTTP_ERROR',
       status,
     );
@@ -611,12 +819,18 @@
           onerror: () =>
             finish(
               reject,
-              new DeepSeekError('无法连接 DeepSeek，请检查网络或稍后重试。', 'NETWORK_ERROR'),
+              new ApiClientError(
+                `无法连接 ${options.serviceName || getApiServiceLabel(options.url)}，请检查 Endpoint、网络或稍后重试。`,
+                'NETWORK_ERROR',
+              ),
             ),
           ontimeout: () =>
             finish(
               reject,
-              new DeepSeekError('DeepSeek 响应超时，请稍后重试。', 'TIMEOUT'),
+              new ApiClientError(
+                `${options.serviceName || getApiServiceLabel(options.url)} 响应超时，请稍后重试。`,
+                'TIMEOUT',
+              ),
             ),
           onabort: () => finish(reject, createAbortError()),
         });
@@ -634,16 +848,18 @@
   class DeepSeekClient {
     constructor(options = {}) {
       this.apiKey = cleanText(options.apiKey);
-      this.model = options.model || 'deepseek-chat';
-      this.endpoint = options.endpoint || DEEPSEEK_ENDPOINT;
+      this.model = cleanText(options.model) || DEFAULT_MODEL;
+      this.endpoint = normalizeApiEndpoint(options.endpoint || DEEPSEEK_ENDPOINT) || DEEPSEEK_ENDPOINT;
+      this.serviceName = cleanText(options.serviceName) || getApiServiceLabel(this.endpoint);
       this.transport = options.transport || gmTransport;
       this.timeout = options.timeout || REQUEST_TIMEOUT_MS;
     }
 
     async chat(messages, options = {}) {
       if (!this.apiKey) {
-        throw new DeepSeekError('请先在设置中填写 DeepSeek API Key。', 'MISSING_API_KEY');
+        throw new ApiClientError('请先在设置中填写 API Key。', 'MISSING_API_KEY');
       }
+      if (!this.model) throw new ApiClientError('请先在设置中填写模型名称。', 'MISSING_MODEL');
       if (options.signal && options.signal.aborted) throw createAbortError();
 
       const payload = {
@@ -664,30 +880,35 @@
           data: JSON.stringify(payload),
           timeout: this.timeout,
           signal: options.signal,
+          serviceName: this.serviceName,
         });
       } catch (error) {
         if (error && error.name === 'AbortError') throw error;
-        if (error instanceof DeepSeekError) throw error;
-        throw new DeepSeekError('无法连接 DeepSeek，请检查网络或稍后重试。', 'NETWORK_ERROR');
+        if (error instanceof ApiClientError) throw error;
+        throw new ApiClientError(
+          `无法连接 ${this.serviceName}，请检查 Endpoint、网络或稍后重试。`,
+          'NETWORK_ERROR',
+        );
       }
 
       const status = Number(response && response.status) || 0;
       const rawText = response && typeof response.text === 'string' ? response.text : '';
-      if (status < 200 || status >= 300) throw deepSeekHttpError(status, rawText);
+      if (status < 200 || status >= 300) throw apiHttpError(status, rawText, this.serviceName);
 
       let parsed;
       try {
         parsed = JSON.parse(rawText);
       } catch (_error) {
-        throw new DeepSeekError('DeepSeek 返回了无法解析的数据，请稍后重试。', 'INVALID_RESPONSE', status);
+        throw new ApiClientError(`${this.serviceName} 返回了无法解析的数据，请稍后重试。`, 'INVALID_RESPONSE', status);
       }
       const content = extractAssistantContent(parsed);
       if (!content) {
-        throw new DeepSeekError('DeepSeek 没有返回有效回答，请稍后重试。', 'EMPTY_RESPONSE', status);
+        throw new ApiClientError(`${this.serviceName} 没有返回有效回答，请稍后重试。`, 'EMPTY_RESPONSE', status);
       }
       return content;
     }
   }
+  const OpenAICompatibleClient = DeepSeekClient;
 
   class SubtitleFetchError extends Error {
     constructor(message, code = 'SUBTITLE_FETCH_FAILED') {
@@ -921,10 +1142,16 @@
 
   function loadSettings() {
     const saved = storageGetJson(STORAGE_KEYS.settings, {});
-    const model = MODELS.some((item) => item.id === saved.model) ? saved.model : 'deepseek-chat';
+    const endpoint =
+      normalizeApiEndpoint(typeof saved.endpoint === 'string' ? saved.endpoint : '') ||
+      DEEPSEEK_ENDPOINT;
+    const savedModel = typeof saved.model === 'string' ? cleanText(saved.model) : '';
+    const model = savedModel || (endpoint === DEEPSEEK_ENDPOINT ? DEFAULT_MODEL : '');
     return {
       apiKey: typeof saved.apiKey === 'string' ? saved.apiKey.trim() : '',
+      endpoint,
       model,
+      followUpsEnabled: saved.followUpsEnabled !== false,
     };
   }
 
@@ -1279,6 +1506,55 @@
       background: #00aeec;
       transform: translateY(-1px);
     }
+    .assistant-turn {
+      min-width: 0;
+    }
+    .follow-up-list {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      margin: 10px 0 0 33px;
+    }
+    .follow-up-label {
+      width: 100%;
+      color: #8b9199;
+      font-size: 11px;
+      line-height: 16px;
+    }
+    .follow-up-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      max-width: 100%;
+      padding: 6px 10px;
+      border: 1px solid #d7e8ef;
+      border-radius: 10px 10px 10px 4px;
+      background: #f5fbfe;
+      color: #356477;
+      font-size: 12px;
+      line-height: 1.45;
+      text-align: left;
+      cursor: pointer;
+      transition: color .15s ease, border-color .15s ease, background-color .15s ease, transform .15s ease;
+    }
+    .follow-up-chip::before {
+      content: "↗";
+      flex: 0 0 auto;
+      color: #00a6e0;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .follow-up-chip:hover {
+      border-color: #7fcfea;
+      background: #eaf8fe;
+      color: #007ba9;
+      transform: translateY(-1px);
+    }
+    .follow-up-chip:focus-visible {
+      outline: 2px solid #00aeec;
+      outline-offset: 1px;
+    }
     .typing-row {
       display: flex;
       align-items: center;
@@ -1541,11 +1817,28 @@
       background: rgba(255, 255, 255, .985);
       backdrop-filter: blur(4px);
     }
-    .settings-title {
+    .settings-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
       margin: 0 0 3px;
+    }
+    .settings-title {
+      margin: 0;
       color: #18191c;
       font-size: 16px;
       font-weight: 650;
+    }
+    .settings-version {
+      flex: 0 0 auto;
+      padding: 2px 7px;
+      border: 1px solid #d7e8ef;
+      border-radius: 99px;
+      background: #f4fbfe;
+      color: #28749a;
+      font: 600 11px/16px ui-monospace, SFMono-Regular, Consolas, monospace;
+      white-space: nowrap;
     }
     .settings-desc {
       margin: 0 0 15px;
@@ -1594,6 +1887,43 @@
       color: #969ba2;
       font-size: 11px;
       line-height: 1.5;
+    }
+    .toggle-field {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      margin: 2px 0 14px;
+      padding: 10px;
+      border: 1px solid #e4e7ea;
+      border-radius: 9px;
+      background: #f8fafb;
+      cursor: pointer;
+    }
+    .toggle-field input {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+      margin: 1px 0 0;
+      accent-color: #00aeec;
+      cursor: pointer;
+    }
+    .toggle-copy {
+      display: block;
+      min-width: 0;
+    }
+    .toggle-copy strong {
+      display: block;
+      color: #3e434a;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.45;
+    }
+    .toggle-copy small {
+      display: block;
+      margin-top: 2px;
+      color: #858b93;
+      font-size: 11px;
+      line-height: 1.45;
     }
     .settings-context {
       margin: 1px 0 15px;
@@ -1733,6 +2063,22 @@
       background: #00aeec;
       color: #fff;
     }
+    :host([data-theme="dark"]) .follow-up-label {
+      color: #828890;
+    }
+    :host([data-theme="dark"]) .follow-up-chip {
+      border-color: #2d4652;
+      background: #182b34;
+      color: #b7d7e2;
+    }
+    :host([data-theme="dark"]) .follow-up-chip::before {
+      color: #55c8f2;
+    }
+    :host([data-theme="dark"]) .follow-up-chip:hover {
+      border-color: #367f9d;
+      background: #1b3947;
+      color: #8dddf6;
+    }
     :host([data-theme="dark"]) .typing-row {
       color: #9298a0;
     }
@@ -1836,6 +2182,11 @@
     :host([data-theme="dark"]) .settings-title {
       color: #f0f1f3;
     }
+    :host([data-theme="dark"]) .settings-version {
+      border-color: #2d4652;
+      background: #182b34;
+      color: #82d7f3;
+    }
     :host([data-theme="dark"]) .settings-desc {
       color: #989ea6;
     }
@@ -1850,6 +2201,16 @@
     }
     :host([data-theme="dark"]) .field-note {
       color: #7d838b;
+    }
+    :host([data-theme="dark"]) .toggle-field {
+      border-color: #303338;
+      background: #1d1f22;
+    }
+    :host([data-theme="dark"]) .toggle-copy strong {
+      color: #d2d5d9;
+    }
+    :host([data-theme="dark"]) .toggle-copy small {
+      color: #858b93;
     }
     :host([data-theme="dark"]) .settings-context {
       border-color: #303338;
@@ -2160,6 +2521,7 @@
       this.bridgeEventHandler = (event) => this.handleBridgeEvent(event);
       this.handleShadowClick = (event) => this.onShadowClick(event);
       this.handleShadowInput = (event) => this.onShadowInput(event);
+      this.handleShadowChange = (event) => this.onShadowChange(event);
       this.handleShadowKeydown = (event) => this.onShadowKeydown(event);
       this.handleShadowSubmit = (event) => this.onShadowSubmit(event);
     }
@@ -2414,6 +2776,7 @@
       const root = this.shadowRoot;
       root.addEventListener('click', this.handleShadowClick);
       root.addEventListener('input', this.handleShadowInput);
+      root.addEventListener('change', this.handleShadowChange);
       root.addEventListener('keydown', this.handleShadowKeydown);
       root.addEventListener('submit', this.handleShadowSubmit);
     }
@@ -2581,6 +2944,9 @@
     }
 
     getStatus() {
+      const lastAssistant = [...this.state.messages]
+        .reverse()
+        .find((message) => message.role === 'assistant');
       return {
         version: APP_VERSION,
         pageKey: this.state.pageKey,
@@ -2594,7 +2960,12 @@
         messages: this.state.messages.length,
         pending: this.state.pending,
         hasApiKey: Boolean(this.state.settings.apiKey),
+        endpoint: this.state.settings.endpoint,
         model: this.state.settings.model,
+        followUpsEnabled: this.state.settings.followUpsEnabled !== false,
+        lastFollowUps: lastAssistant && Array.isArray(lastAssistant.suggestions)
+          ? lastAssistant.suggestions.length
+          : 0,
       };
     }
 
@@ -2666,22 +3037,34 @@
 
     async saveSettings() {
       const keyInput = this.shadowRoot?.getElementById('setting-api-key');
+      const endpointInput = this.shadowRoot?.getElementById('setting-endpoint');
       const modelInput = this.shadowRoot?.getElementById('setting-model');
+      const followUpsInput = this.shadowRoot?.getElementById('setting-followups');
       const apiKey = cleanText(keyInput ? keyInput.value : '');
-      const model = modelInput && MODELS.some((item) => item.id === modelInput.value)
-        ? modelInput.value
-        : 'deepseek-chat';
+      const endpoint = normalizeApiEndpoint(endpointInput ? endpointInput.value : '');
+      const model = cleanText(modelInput ? modelInput.value : '');
+      const followUpsEnabled = followUpsInput ? Boolean(followUpsInput.checked) : true;
+      if (!endpoint) {
+        this.showToast('请输入有效的 HTTP(S) API Endpoint');
+        if (endpointInput) endpointInput.focus();
+        return;
+      }
+      if (!model) {
+        this.showToast('请输入模型名称');
+        if (modelInput) modelInput.focus();
+        return;
+      }
       if (!apiKey) {
-        this.showToast('请输入 DeepSeek API Key');
+        this.showToast('请输入 API Key');
         if (keyInput) keyInput.focus();
         return;
       }
-      this.state.settings = { apiKey, model };
+      this.state.settings = { apiKey, endpoint, model, followUpsEnabled };
       storageSetJson(STORAGE_KEYS.settings, this.state.settings);
       this.state.settingsOpen = false;
       this.state.lastError = '';
       this.render({ focusSelector: '#chat-input' });
-      this.showToast('DeepSeek 设置已保存');
+      this.showToast(`已保存：${getApiServiceLabel(endpoint)} / ${model}`);
     }
 
     async sendMessage(inputText) {
@@ -2696,19 +3079,30 @@
         this.showToast('还没有收到字幕，暂时无法基于视频回答');
         return;
       }
-      if (!this.state.settings.apiKey) {
+      if (
+        !this.state.settings.apiKey ||
+        !this.state.settings.model ||
+        !normalizeApiEndpoint(this.state.settings.endpoint)
+      ) {
         this.state.settingsOpen = true;
-        this.render({ focusSelector: '#setting-api-key' });
-        this.showToast('请先填写 DeepSeek API Key');
+        const focusSelector = !this.state.settings.apiKey
+          ? '#setting-api-key'
+          : !this.state.settings.model
+            ? '#setting-model'
+            : '#setting-endpoint';
+        this.render({ focusSelector });
+        this.showToast('请先完善模型接口设置');
         return;
       }
 
       const pageKey = this.state.pageKey;
+      const followUpsEnabled = this.state.settings.followUpsEnabled;
       const systemContext = buildSystemContext({
         basePrompt: BASE_SYSTEM_PROMPT,
         videoInfo: getVideoInfo(),
         subtitle: this.state.subtitle,
         maxTranscriptChars: MAX_TRANSCRIPT_CHARS,
+        followUpsEnabled,
       });
 
       this.state.draft = '';
@@ -2722,15 +3116,22 @@
       const controller = this.state.controller;
       this.render();
 
-      const client = new DeepSeekClient({
+      const client = new OpenAICompatibleClient({
         apiKey: this.state.settings.apiKey,
         model: this.state.settings.model,
+        endpoint: this.state.settings.endpoint,
       });
 
       try {
-        const answer = await client.chat(requestMessages, { signal: controller.signal });
+        const rawAnswer = await client.chat(requestMessages, { signal: controller.signal });
         if (this.state.pageKey !== pageKey || this.state.controller !== controller) return;
-        this.state.messages.push({ role: 'assistant', content: answer });
+        const parsed = parseAssistantResponse(rawAnswer, { includeSuggestions: followUpsEnabled });
+        if (!parsed.content) throw new Error('模型服务没有返回有效回答，请稍后重试。');
+        this.state.messages.push({
+          role: 'assistant',
+          content: parsed.content,
+          suggestions: parsed.suggestions,
+        });
         this.persistConversation();
       } catch (error) {
         if (this.state.pageKey !== pageKey || this.state.controller !== controller) return;
@@ -2796,11 +3197,20 @@
       }
       const prompt = target.getAttribute('data-prompt');
       if (prompt) {
-        if (!this.state.settings.apiKey) {
+        if (
+          !this.state.settings.apiKey ||
+          !this.state.settings.model ||
+          !normalizeApiEndpoint(this.state.settings.endpoint)
+        ) {
           this.state.draft = prompt;
           this.state.settingsOpen = true;
-          this.render({ focusSelector: '#setting-api-key' });
-          this.showToast('填写 API Key 后即可发送');
+          const focusSelector = !this.state.settings.apiKey
+            ? '#setting-api-key'
+            : !this.state.settings.model
+              ? '#setting-model'
+              : '#setting-endpoint';
+          this.render({ focusSelector });
+          this.showToast('完善模型接口设置后即可发送');
         } else {
           this.sendMessage(prompt);
         }
@@ -2817,6 +3227,36 @@
         if (sendButton && !this.state.pending) {
           sendButton.disabled = !this.state.draft.trim() || !this.state.subtitle.ready;
         }
+      }
+    }
+
+    onShadowChange(event) {
+      const target = event.target;
+      if (target && target.id === 'setting-provider') {
+        this.applyProviderPresetToForm(target.value);
+      }
+    }
+
+    applyProviderPresetToForm(presetId) {
+      const preset = getApiPreset(presetId);
+      const endpointInput = this.shadowRoot?.getElementById('setting-endpoint');
+      const modelInput = this.shadowRoot?.getElementById('setting-model');
+      const datalist = this.shadowRoot?.getElementById('setting-model-options');
+      if (endpointInput) {
+        endpointInput.value = preset.endpoint;
+        endpointInput.placeholder = 'https://example.com/v1/chat/completions';
+      }
+      if (modelInput) {
+        modelInput.value = preset.model;
+        modelInput.placeholder = preset.id === 'custom' ? '输入服务商提供的模型名称' : preset.model;
+      }
+      if (datalist) {
+        datalist.textContent = '';
+        preset.models.forEach((model) => {
+          const option = document.createElement('option');
+          option.value = model;
+          datalist.appendChild(option);
+        });
       }
     }
 
@@ -2884,11 +3324,11 @@
       const isReady = this.state.subtitle.ready;
       const messagesHtml = this.state.messages.length
         ? `<div class="message-list">${this.state.messages
-            .map((message) => this.renderMessage(message))
+            .map((message, index) => this.renderMessage(message, index))
             .join('')}</div>`
         : this.renderEmptyState(isReady);
       const typingHtml = this.state.pending
-        ? `<div class="typing-row"><span class="typing-dots"><i></i><i></i><i></i></span><span>DeepSeek 正在阅读字幕并思考…</span></div>`
+        ? `<div class="typing-row"><span class="typing-dots"><i></i><i></i><i></i></span><span>${escapeHtml(getApiServiceLabel(this.state.settings.endpoint))} 正在阅读字幕并思考…</span></div>`
         : '';
       const sendDisabled = !this.state.pending && (!this.state.draft.trim() || !isReady);
       const placeholder = isReady ? '问一个关于本视频的问题…' : '等待字幕接入…';
@@ -2909,7 +3349,7 @@
               </div>
             </div>
             <div class="header-actions">
-              <button type="button" class="icon-button" data-action="settings" title="DeepSeek 设置" aria-label="DeepSeek 设置">${ICONS.settings}</button>
+              <button type="button" class="icon-button" data-action="settings" title="模型接口设置" aria-label="模型接口设置">${ICONS.settings}</button>
               <button type="button" class="icon-button" data-action="clear" title="清空对话" aria-label="清空对话" ${this.state.messages.length ? '' : 'disabled'}>${ICONS.trash}</button>
               <button type="button" class="icon-button" data-action="close" title="关闭" aria-label="关闭">${ICONS.close}</button>
             </div>
@@ -2998,7 +3438,7 @@
       `;
     }
 
-    renderMessage(message) {
+    renderMessage(message, index = 0) {
       if (message.role === 'user') {
         return `
           <div class="message-row user">
@@ -3006,10 +3446,32 @@
           </div>
         `;
       }
+      const isLatest = index === this.state.messages.length - 1;
+      const showFollowUps =
+        isLatest &&
+        !this.state.pending &&
+        this.state.settings.followUpsEnabled !== false;
+      const suggestions = showFollowUps
+        ? normalizeFollowUpSuggestions(message.suggestions, MAX_FOLLOW_UP_OPTIONS)
+        : [];
+      const followUpsHtml = suggestions.length
+        ? `<div class="follow-up-list" aria-label="后续问题">
+            <span class="follow-up-label">继续提问</span>
+            ${suggestions
+              .map(
+                (suggestion) =>
+                  `<button type="button" class="follow-up-chip" data-prompt="${escapeHtml(suggestion)}">${escapeHtml(suggestion)}</button>`,
+              )
+              .join('')}
+          </div>`
+        : '';
       return `
-        <div class="message-row assistant">
-          <div class="assistant-avatar">${ICONS.sparkle}</div>
-          <div class="message-bubble">${renderRichText(message.content)}</div>
+        <div class="assistant-turn">
+          <div class="message-row assistant">
+            <div class="assistant-avatar">${ICONS.sparkle}</div>
+            <div class="message-bubble">${renderRichText(message.content)}</div>
+          </div>
+          ${followUpsHtml}
         </div>
       `;
     }
@@ -3021,27 +3483,54 @@
           ? `${transcript.includedSegments} / ${transcript.totalSegments} 条字幕会进入上下文`
           : `${transcript.charCount} 字字幕会进入上下文`
         : '当前尚未收到字幕';
-      const options = MODELS.map(
-        (model) =>
-          `<option value="${model.id}" ${this.state.settings.model === model.id ? 'selected' : ''}>${escapeHtml(model.label)}</option>`,
+      const selectedPresetId = detectApiPresetId(this.state.settings.endpoint);
+      const selectedPreset = getApiPreset(selectedPresetId);
+      const providerOptions = API_PRESETS.map(
+        (preset) =>
+          `<option value="${preset.id}" ${selectedPresetId === preset.id ? 'selected' : ''}>${escapeHtml(preset.label)}</option>`,
       ).join('');
+      const modelOptions = selectedPreset.models
+        .map((model) => `<option value="${escapeHtml(model)}"></option>`)
+        .join('');
       return `
-        <section class="settings-layer" aria-label="DeepSeek 设置">
-          <h2 class="settings-title">DeepSeek 设置</h2>
-          <p class="settings-desc">API Key 只保存在本机油猴存储中，仅用于向 <code>api.deepseek.com</code> 发起请求。</p>
-          <form id="settings-form">
+        <section class="settings-layer" aria-label="模型接口设置">
+          <div class="settings-heading">
+            <h2 class="settings-title">模型接口设置</h2>
+            <span class="settings-version" title="当前油猴脚本版本">v${escapeHtml(APP_VERSION)}</span>
+          </div>
+          <p class="settings-desc">默认使用 DeepSeek，也支持 Kimi、GLM 及其他 OpenAI Chat Completions 兼容服务。API Key 只保存在本机，并会发送到你填写的 Endpoint。</p>
+          <form id="settings-form" autocomplete="off">
             <label class="field">
-              <span class="field-label">DeepSeek API Key</span>
-              <input id="setting-api-key" class="text-input" type="password" autocomplete="off" spellcheck="false" value="${escapeHtml(this.state.settings.apiKey)}" placeholder="sk-...">
-              <span class="field-note">请在 DeepSeek 开放平台创建 API Key。</span>
+              <span class="field-label">服务商预设</span>
+              <select id="setting-provider" class="select-input">${providerOptions}</select>
+              <span class="field-note">预设只用于快速填写 Endpoint 和模型，下面两项都可以继续手动修改。</span>
             </label>
             <label class="field">
-              <span class="field-label">模型</span>
-              <select id="setting-model" class="select-input">${options}</select>
-              <span class="field-note">reasoner 更擅长推理，但响应可能更慢。</span>
+              <span class="field-label">API Endpoint</span>
+              <input id="setting-endpoint" class="text-input" type="url" spellcheck="false" value="${escapeHtml(this.state.settings.endpoint)}" placeholder="https://example.com/v1/chat/completions">
+              <span class="field-note">填写完整的 Chat Completions URL；只填服务根地址或 /v1、/v4 结尾时会自动补全 /chat/completions。</span>
+            </label>
+            <label class="field">
+              <span class="field-label">API Key</span>
+              <input id="setting-api-key" class="text-input" type="password" autocomplete="new-password" spellcheck="false" value="${escapeHtml(this.state.settings.apiKey)}" placeholder="服务商提供的 API Key">
+              <span class="field-note">Key 会发送到上面的 Endpoint，请只填写可信服务地址。</span>
+            </label>
+            <label class="field">
+              <span class="field-label">模型名称</span>
+              <input id="setting-model" class="text-input" type="text" list="setting-model-options" spellcheck="false" value="${escapeHtml(this.state.settings.model)}" placeholder="${escapeHtml(selectedPreset.model || '服务商提供的模型名称')}">
+              <datalist id="setting-model-options">${modelOptions}</datalist>
+              <span class="field-note">可输入任意模型 ID；预设中的名称仅作填写参考，请以服务商当前文档为准。</span>
+            </label>
+            <label class="toggle-field" for="setting-followups">
+              <input id="setting-followups" type="checkbox" ${this.state.settings.followUpsEnabled !== false ? 'checked' : ''}>
+              <span class="toggle-copy">
+                <strong>每轮回答后提供后续问题</strong>
+                <small>最多显示 3 个可点击问题，默认开启。</small>
+              </span>
             </label>
             <div class="settings-context">
-              <div>接口：${DEEPSEEK_ENDPOINT}</div>
+              <div>协议：POST /chat/completions · Bearer 鉴权 · 非流式</div>
+              <div>默认：DeepSeek（api.deepseek.com）</div>
               <div>字幕上下文：${escapeHtml(coverage)}</div>
               <div>对话窗口：保留最近约 ${MAX_HISTORY_CHARS} 字的历史消息</div>
             </div>
@@ -3112,12 +3601,18 @@
 
   const publicApi = {
     APP_VERSION,
+    API_PRESETS,
     BASE_SYSTEM_PROMPT,
+    DEFAULT_MODEL,
     DEEPSEEK_ENDPOINT,
+    DEFAULT_FOLLOW_UP_SUGGESTIONS,
+    MAX_FOLLOW_UP_OPTIONS,
     MAX_HISTORY_CHARS,
     MAX_TRANSCRIPT_CHARS,
+    ApiClientError,
     DeepSeekClient,
     DeepSeekError,
+    OpenAICompatibleClient,
     SubtitleFetchError,
     extractBilibiliSubtitleSource,
     extractBilibiliViewPage,
@@ -3126,10 +3621,17 @@
     buildSystemContext,
     buildSystemPrompt,
     buildTranscript,
+    detectApiPresetId,
     detectPageTheme,
+    ensureFollowUpSuggestions,
     escapeHtml,
     formatTimestamp,
+    getApiPreset,
+    getApiServiceLabel,
+    normalizeApiEndpoint,
+    normalizeFollowUpSuggestions,
     normalizeSubtitle,
+    parseAssistantResponse,
     parseCssColorLuminance,
     parseClockToSeconds,
     renderInlineMarkdown,

@@ -258,13 +258,13 @@
           ],
         });
       }
-      if (url === 'https://api.deepseek.com/chat/completions') {
+      if (url === 'https://api.deepseek.com/chat/completions' || url === 'https://api.example.test/v1/chat/completions') {
         return mockJsonResponse({
           choices: [
             {
               message: {
                 role: 'assistant',
-                content: '结论在 [00:02]，这里是 **关键点**：\n\n- 第一条依据 [00:02]\n- 第二条补充 [00:05]',
+                content: '结论在 [00:02]，这里是 **关键点**：\n\n- 第一条依据 [00:02]\n- 第二条补充 [00:05]\n\n<!-- follow-ups: ["这个结论的依据是什么？", "有哪些相关时间点？", "下一步可以追问什么？"] -->',
               },
             },
           ],
@@ -371,6 +371,9 @@
         check('模拟 DeepSeek 回答渲染为助手消息', Boolean(assistantRow));
         check('回答中的粗体被安全渲染', Boolean(root.querySelector('.message-row.assistant strong')));
         check('对话包含用户消息', root.querySelector('.message-row.user')?.textContent.includes('关键点在哪里？'));
+        const firstFollowUps = [...root.querySelectorAll('.follow-up-chip')];
+        check('每轮回答后显示不超过 3 个可点击后续问题', firstFollowUps.length === 3 && firstFollowUps[0].textContent === '这个结论的依据是什么？');
+        check('回答正文中不显示 follow-ups 协议标记', !root.querySelector('.message-row.assistant').textContent.includes('follow-ups'));
 
         const request = window.__requests.find((item) => item.url === 'https://api.deepseek.com/chat/completions');
         const requestBody = request ? JSON.parse(request.options.body) : null;
@@ -382,6 +385,7 @@
         check('system 包含基础规则', systemMessage.includes('时间必须来自字幕'));
         check('system 包含视频标题和 BV 号', systemMessage.includes('合成测试视频：字幕定位') && systemMessage.includes('BV1A3411z7V6'));
         check('system 包含带时间戳字幕', systemMessage.includes('[00:02] 关键点在于先定位字幕，再回到原视频观看。'));
+        check('system 要求模型附带结构化后续问题', systemMessage.includes('<!-- follow-ups: [') && systemMessage.includes('最多 3 个'));
         check('最近一轮用户问题位于消息末尾', userMessage === '关键点在哪里？', userMessage);
 
         const timestampButton = root.querySelector('.timestamp-chip[data-seek="2"]');
@@ -394,18 +398,72 @@
         );
         const storedConversation = conversationEntry ? JSON.parse(conversationEntry[1]) : null;
         check('对话按视频写入油猴存储', storedConversation?.messages?.length === 2, JSON.stringify(storedConversation));
+        check('后续问题随助手消息一起持久化', storedConversation?.messages?.[1]?.suggestions?.length === 3);
 
         root.querySelector('[data-action="settings"]').click();
         const settingsInput = root.querySelector('#setting-api-key');
-        check('设置页显示已保存的 API Key 与模型', settingsInput?.value === 'sk-local-integration-test' && root.querySelector('#setting-model')?.value === 'deepseek-chat');
+        check('设置页显示当前脚本版本', root.querySelector('.settings-version')?.textContent === `v${window.BiliVideoChat.getStatus().version}`);
+        check('设置页默认显示 DeepSeek、Endpoint、模型和后续问题开关', settingsInput?.value === 'sk-local-integration-test' && root.querySelector('#setting-provider')?.value === 'deepseek' && root.querySelector('#setting-endpoint')?.value === 'https://api.deepseek.com/chat/completions' && root.querySelector('#setting-model')?.value === 'deepseek-chat' && root.querySelector('#setting-followups')?.checked === true);
+        root.querySelector('#setting-followups').checked = false;
+        root.querySelector('.primary-button').click();
+        const disabledFollowUps = await waitFor(() => window.BiliVideoChat.getStatus().followUpsEnabled === false, 1000);
+        check('关闭开关后隐藏后续问题且状态持久化', Boolean(disabledFollowUps) && root.querySelectorAll('.follow-up-chip').length === 0 && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).followUpsEnabled === false);
+
+        root.querySelector('[data-action="settings"]').click();
+        check('重新进入设置时保留关闭状态', root.querySelector('#setting-followups')?.checked === false);
+        root.querySelector('#setting-followups').checked = true;
+        root.querySelector('.primary-button').click();
+        const enabledFollowUps = await waitFor(() => window.BiliVideoChat.getStatus().followUpsEnabled === true && root.querySelectorAll('.follow-up-chip').length === 3, 1000);
+        check('重新开启后后续问题立即恢复', Boolean(enabledFollowUps));
+
+        root.querySelector('[data-action="settings"]').click();
         root.querySelector('[data-action="cancel-settings"]').click();
         check('取消设置后回到对话界面', !root.querySelector('.settings-layer') && Boolean(root.querySelector('.message-row.assistant')));
+
+        root.querySelector('[data-action="settings"]').click();
+        const providerSelect = root.querySelector('#setting-provider');
+        providerSelect.value = 'kimi';
+        providerSelect.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        check('选择 Kimi 预设会填入其 Endpoint 与起始模型', root.querySelector('#setting-endpoint')?.value === 'https://api.moonshot.cn/v1/chat/completions' && root.querySelector('#setting-model')?.value === 'moonshot-v1-8k');
+        providerSelect.value = 'custom';
+        providerSelect.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        check('自定义预设允许填写任意兼容地址和模型', root.querySelector('#setting-endpoint')?.value === '' && root.querySelector('#setting-model')?.value === '');
+        root.querySelector('#setting-endpoint').value = 'https://api.example.test/v1';
+        root.querySelector('#setting-model').value = 'test-model-x';
+        root.querySelector('.primary-button').click();
+        const customSaved = await waitFor(
+          () => window.BiliVideoChat.getStatus().endpoint === 'https://api.example.test/v1/chat/completions' && window.BiliVideoChat.getStatus().model === 'test-model-x',
+          1500,
+        );
+        check('自定义 Endpoint 会补全 /chat/completions 并持久化', Boolean(customSaved) && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).endpoint === 'https://api.example.test/v1/chat/completions');
+
+        const clickedSuggestion = root.querySelector('.follow-up-chip')?.textContent || '';
+        root.querySelector('.follow-up-chip')?.click();
+        const secondAssistant = await waitFor(
+          () => root.querySelectorAll('.message-row.assistant').length === 2 && !root.querySelector('.typing-row'),
+          3000,
+        );
+        check('点击后续问题会直接发送并继续对话', Boolean(secondAssistant) && [...root.querySelectorAll('.message-row.user')].at(-1)?.textContent.includes(clickedSuggestion) && root.querySelectorAll('.follow-up-chip').length === 3);
+        const customRequest = window.__requests.find((item) => item.url === 'https://api.example.test/v1/chat/completions');
+        const customRequestBody = customRequest ? JSON.parse(customRequest.options.body) : null;
+        check('后续提问实际发往自定义 Endpoint 并使用自定义模型', Boolean(customRequest) && customRequestBody?.model === 'test-model-x' && customRequest.options.headers.Authorization === 'Bearer sk-local-integration-test');
+
+        root.querySelector('[data-action="settings"]').click();
+        const restoreProvider = root.querySelector('#setting-provider');
+        restoreProvider.value = 'deepseek';
+        restoreProvider.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        root.querySelector('.primary-button').click();
+        const deepSeekRestored = await waitFor(
+          () => window.BiliVideoChat.getStatus().endpoint === 'https://api.deepseek.com/chat/completions' && window.BiliVideoChat.getStatus().model === 'deepseek-chat',
+          1500,
+        );
+        check('可随时切回默认 DeepSeek 配置', Boolean(deepSeekRestored));
 
         const themeLink = document.getElementById('__css-map__');
         themeLink.setAttribute('href', 'data:text/css,/*/dark.css*/');
         const darkApplied = await waitFor(
           () => host.dataset.theme === 'dark' && entryWrap.dataset.theme === 'dark',
-          1000,
+          2500,
         );
         const darkPanel = root.querySelector('.chat-panel');
         check('B 站切换到深色 CSS 后聊天宿主与入口同步切换', Boolean(darkApplied) && window.BiliVideoChat.getStatus().theme === 'dark');
@@ -413,7 +471,7 @@
         themeLink.setAttribute('href', 'data:text/css,/*/light.css*/');
         const lightRestored = await waitFor(
           () => host.dataset.theme === 'light' && entryWrap.dataset.theme === 'light' && getComputedStyle(root.querySelector('.chat-panel')).backgroundColor === 'rgb(255, 255, 255)',
-          1000,
+          2500,
         );
         check('B 站切回浅色 CSS 后聊天界面恢复浅色', Boolean(lightRestored) && getComputedStyle(root.querySelector('.chat-panel')).backgroundColor === 'rgb(255, 255, 255)');
 
@@ -427,7 +485,7 @@
         entry.click();
         check('重新打开后保留同一视频的对话', Boolean(root.querySelector('.message-row.assistant')));
         const status = window.BiliVideoChat.getStatus();
-        check('桥接状态可被现有脚本读取', status.subtitleReady && !status.subtitleLoading && status.messages === 2 && status.model === 'deepseek-chat');
+        check('桥接状态可被现有脚本读取', status.subtitleReady && !status.subtitleLoading && status.messages === 4 && status.model === 'deepseek-chat' && status.followUpsEnabled === true && status.lastFollowUps === 3);
 
         // 模拟 B 站自动播放：URL、工具栏、右侧栏和标题都由站点刷新，面板保持打开。
         history.pushState({}, '', '/video/BV1NextDemo01/?p=2');
