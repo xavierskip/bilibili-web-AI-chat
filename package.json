@@ -1,7 +1,8 @@
 {
   "name": "bili-video-chat-userscript",
-  "version": "0.8.1",
+  "version": "0.8.5",
   "private": true,
+  "license": "MIT",
   "description": "B 站视频字幕 AI 对话油猴脚本：兼容 DeepSeek、Kimi、GLM 等 OpenAI Chat Completions 接口",
   "scripts": {
     "check": "node --check bili-video-chat.user.js",

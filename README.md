@@ -17,7 +17,8 @@
 - 监听 BV 号、分 P 和页面 DOM 的自动播放切换：工具栏或右侧栏被 B 站重建后，会重新追加并排序入口、把面板重新插到 UP 主信息与弹幕之间；面板保持打开时自动清空上一视频的临时字幕和 UI、载入新视频会话并获取新字幕。
 - 适配 B 站浅色与深色主题：读取 `#__css-map__` 指向的 `light.css` / `dark.css`、`--bg1` 亮度及常见主题属性，聊天面板、输入区、设置页、时间戳和工具栏入口会同步切换配色。
 - 聊天界面放在 Shadow DOM 中，避免被 B 站样式污染；支持欢迎推荐问题、设置页、清空对话、错误提示和请求中止。
-- 设置页标题旁显示当前油猴脚本版本号，直接读取同一份 `APP_VERSION`，避免手动维护两份版本。
+- 设置页左上角提供“返回”按钮；最底部、取消和保存按钮下方显示“版本 vX.Y.Z”。版本文字无边框、无独立背景，并分别适配浅色和深色主题；版本号直接读取同一份 `APP_VERSION`，避免手动维护两份版本。
+- 清空对话按钮在可点击的悬停状态下会切换为醒目的红色垃圾桶图标和浅红背景，深色模式使用对应的亮红与深红背景。
 - 按视频持久化最近 60 条消息，存储键包含 BV 号与分 P，刷新页面或切换分 P 后不会串对话。
 - 默认接入 DeepSeek 官方接口 `POST https://api.deepseek.com/chat/completions`；设置页提供 Kimi / Moonshot、智谱 GLM 预设，也可以填写自定义 Endpoint 和模型 ID。
 - 协议采用标准 OpenAI Chat Completions：`model`、`messages`、`stream: false`、Bearer 鉴权，并读取 `choices[0].message.content`。
@@ -317,7 +318,7 @@ RAG 是 Retrieval-Augmented Generation，即“检索增强生成”。当前实
 
 之前顶栏消失的原因已在未登录的隔离 Chrome 中复现：在 `DOMContentLoaded` 或 `load` 后立即把入口插进 SSR 页面里的 `.video-toolbar-left-main`，会干扰 B 站随后进行的 Vue 水合，`#biliMainHeader` 先被移除，短暂重建后又被清空。延迟注入则不触发，因此这不是登录凭证的问题。
 
-`0.8.1` 采用“水合门控 + 文档流插入”：先检测 `#biliMainHeader` 中由客户端创建的 `.bili-header__menu`、`.bili-header--mini` 或 `.bili-header--fixed`，再等待 350ms 稳定窗口，之后才写入工具栏和右栏；若未来标记变化，页面完全加载 5 秒后还有安全回退。真实页面在 `DOMContentLoaded` 和 `load` 两种最早注入时机下都保持 `#biliMainHeader` 子节点数为 1，未再出现顶栏节点被移除。
+`0.8.5` 采用“水合门控 + 文档流插入”：先检测 `#biliMainHeader` 中由客户端创建的 `.bili-header__menu`、`.bili-header--mini` 或 `.bili-header--fixed`，再等待 350ms 稳定窗口，之后才写入工具栏和右栏；若未来标记变化，页面完全加载 5 秒后还有安全回退。真实页面在 `DOMContentLoaded` 和 `load` 两种最早注入时机下都保持 `#biliMainHeader` 子节点数为 1，未再出现顶栏节点被移除。
 
 真实页面测量结果：左侧播放器为 `775 × 482px`，聊天面板为 `350 × 482px`，位于 UP 主信息之后 `(927, 168)`；“发问”是 `.video-toolbar-left-main` 的最后一个子元素，紧跟转发项。UP 主区域保持在 `y=64`，原弹幕容器从 `y=168` 被推到 `y=662`；`#danmukuBox` 仍在原父节点中，`display` 为 `block`，没有新增内联样式。
 
@@ -377,10 +378,12 @@ npm run check
 python -m http.server 8765 --bind 127.0.0.1
 ```
 
-然后访问 `http://127.0.0.1:8765/demo/browser-harness.html`。页面会执行 65 项浏览器集成检查，并把结果写入 `#test-output`。除完整对话链路和原节点保护外，还会模拟：
+然后访问 `http://127.0.0.1:8765/demo/browser-harness.html`。页面会执行 67 项浏览器集成检查，并把结果写入 `#test-output`。除完整对话链路和原节点保护外，还会模拟：
 
 - 浅色与深色 CSS 动态切换，检查宿主、入口、面板背景与文字的计算样式；
 - 播放器从 422px 缩到 380px 再恢复，确认面板没有隐藏的 440px 下限并当帧跟随；
+- 设置页版本文字位于保存按钮下方、底部留有间距，且浅色与深色模式都无边框、无独立背景；
+- 设置页左上角返回按钮存在并位于标题上方，点击后直接回到当前对话；
 - 助手回答后的 3 个可点击建议、点击建议直接开启下一轮、开关关闭后隐藏以及重新开启后恢复；
 - DeepSeek 默认配置、Kimi 预设填充、自定义 Endpoint 自动补全，以及后续提问实际携带自定义模型发往自定义地址；
 - 自动播放切换到新 BV / 新分 P，并同时重建工具栏、标题、右侧栏和弹幕容器；
@@ -408,3 +411,7 @@ README.md                           安装、桥接、调试说明
 - 自动获取字幕沿用 Clipboard 脚本的 B 站公开接口；视频没有字幕、接口要求登录或 B 站调整接口时，会显示失败原因并允许重试或手动桥接。
 - 若 B 站改版，只需调整 `getVideoInfo`、`ensureEntryButton` 与 `syncPanelPlacement` 中的选择器；核心上下文、API 和渲染函数独立于页面 DOM。
 - 自定义接口只支持基础 OpenAI Chat Completions 协议；服务商专有格式需要先通过兼容网关转换。
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE) 开源。
