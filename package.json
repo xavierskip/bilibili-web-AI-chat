@@ -1,11 +1,19 @@
 {
-  "name": "bili-video-chat-userscript",
+  "name": "bilibili-web-ai-chat",
   "version": "0.8.5",
   "private": true,
   "license": "MIT",
-  "description": "B 站视频字幕 AI 对话油猴脚本：兼容 DeepSeek、Kimi、GLM 等 OpenAI Chat Completions 接口",
+  "description": "B站视频 AI 对话油猴脚本：围绕字幕兼容 DeepSeek、Kimi、GLM 等 OpenAI Chat Completions 接口",
+  "homepage": "https://github.com/xavierskip/bilibili-web-AI-chat#readme",
+  "bugs": {
+    "url": "https://github.com/xavierskip/bilibili-web-AI-chat/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xavierskip/bilibili-web-AI-chat.git"
+  },
   "scripts": {
-    "check": "node --check bili-video-chat.user.js",
-    "test": "node --test test/bili-video-chat.test.cjs"
+    "check": "node --check bilibili-web-ai-chat.user.js",
+    "test": "node --test test/bilibili-web-ai-chat.test.cjs"
   }
 }

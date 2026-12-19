@@ -6,7 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const sourcePath = path.resolve(process.cwd(), 'bili-video-chat.user.js');
+const sourcePath = path.resolve(process.cwd(), 'bilibili-web-ai-chat.user.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
 const clipboardSource = fs.readFileSync(
   path.resolve(process.cwd(), 'Bili-Subtitle-Clipboard.user.js'),
@@ -27,6 +27,9 @@ function plain(value) {
 }
 
 test('油猴元数据与关键 B 站挂载点保持完整', () => {
+  assert.match(source, /@name\s+B站视频 AI 对话/);
+  assert.match(source, /@namespace\s+https:\/\/github\.com\/xavierskip\/bilibili-web-AI-chat/);
+  assert.match(source, /@author\s+xavierskip/);
   assert.match(source, /@match\s+https:\/\/www\.bilibili\.com\/video\/\*/);
   assert.match(source, /@connect\s+api\.deepseek\.com/);
   assert.match(source, /@connect\s+aisubtitle\.hdslb\.com/);

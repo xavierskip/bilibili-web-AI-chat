@@ -1,4 +1,4 @@
-# B 站视频 AI 对话
+# B站视频 AI 对话（Bilibili Web AI Chat）
 
 这是一个可直接装进 Tampermonkey 的单文件油猴脚本。字幕接口路径参考了 `Bili-Subtitle-Clipboard.user.js`，但运行时完全独立，不需要安装 Clipboard 脚本；它也继续兼容其他脚本主动传入字幕。拿到字幕后把“系统规则 + 视频信息 + 字幕”交给大语言模型，并在 B 站视频页提供可持续追问、可点击时间戳跳转的聊天界面。默认使用 DeepSeek，也支持 Kimi、智谱 GLM 或其他 OpenAI Chat Completions 兼容 Endpoint。
 
@@ -30,14 +30,14 @@
 
 1. 在 Chrome / Edge 安装 Tampermonkey。
 2. 打开 Tampermonkey 管理面板，新建脚本。
-3. 用 [bili-video-chat.user.js](bili-video-chat.user.js) 的全部内容替换编辑器内容并保存。
+3. 用 [bilibili-web-ai-chat.user.js](bilibili-web-ai-chat.user.js) 的全部内容替换编辑器内容并保存。
 4. 打开或刷新任意 `https://www.bilibili.com/video/BV...` 页面。
 5. 点击转发按钮右侧的“发问”。首次打开会显示设置页；默认使用 DeepSeek，也可以选择 Kimi、GLM 或自定义 Endpoint，填写 API Key 和模型后保存。
 6. 面板打开后会自动获取当前 BV 号、分 P 对应的 B 站字幕；顶部显示“已载入 N 条字幕”后即可开始提问。
 
 如果视频没有字幕、B 站接口要求登录或自动获取失败，面板会显示失败原因和“重新获取字幕”按钮。此时仍可由其他字幕脚本调用桥接方法注入已有数据。
 
-只需要安装 `bili-video-chat.user.js`。`Bili-Subtitle-Clipboard.user.js` 只是开发时参考的字幕 API 示例，可以继续单独使用，也可以停用，不会影响聊天脚本。
+只需要安装 `bilibili-web-ai-chat.user.js`。`Bili-Subtitle-Clipboard.user.js` 只是开发时参考的字幕 API 示例，可以继续单独使用，也可以停用，不会影响聊天脚本。
 
 API Key 使用油猴的 `GM_setValue` 保存在本机，不写进项目文件，并且只发送到设置页当前填写的 Endpoint。使用自定义接口前请确认地址可信；共享电脑上也要注意本机油猴存储中的 Key。
 
@@ -394,9 +394,9 @@ python -m http.server 8765 --bind 127.0.0.1
 ## 项目结构
 
 ```text
-bili-video-chat.user.js            可直接安装的单文件油猴脚本
-Bili-Subtitle-Clipboard.user.js    原始字幕 API 参考脚本，不是运行依赖
-test/bili-video-chat.test.cjs       Node.js 单元测试
+bilibili-web-ai-chat.user.js       可直接安装的单文件油猴脚本
+Bili-Subtitle-Clipboard.user.js     原始字幕 API 参考脚本，不是运行依赖
+test/bilibili-web-ai-chat.test.cjs  Node.js 单元测试
 demo/browser-harness.html           B 站结构模拟 + 模型接口模拟的浏览器集成测试
 demo/browser-harness.png            浅色模式集成测试截图
 demo/browser-harness-dark.png       深色模式集成测试截图
