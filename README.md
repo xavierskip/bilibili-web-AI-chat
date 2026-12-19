@@ -201,9 +201,9 @@ BiliVideoChat.getStatus();
 
 | 服务商 | 默认 Endpoint | 起始模型 | 说明 |
 | --- | --- | --- | --- |
-| DeepSeek（默认） | `https://api.deepseek.com/chat/completions` | `deepseek-chat` | 可改成 `deepseek-reasoner` |
-| Kimi / Moonshot | `https://api.moonshot.cn/v1/chat/completions` | `moonshot-v1-8k` | 预设仅用于快速填写，模型名可编辑 |
-| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4/chat/completions` | `glm-4-plus` | 预设仅用于快速填写，模型名可编辑 |
+| DeepSeek（默认） | `https://api.deepseek.com/chat/completions` | `deepseek-flash` | 可选 `deepseek-v4-pro`；旧 `deepseek-chat` / `deepseek-reasoner` 配置自动迁移 |
+| Kimi / Moonshot | `https://api.moonshot.cn/v1/chat/completions` | `kimi-k3.1-pro` | 当前 K3 系列中最低价的可用选择；候选 `kimi-k3`，尚未用真实 Key 实测 |
+| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4/chat/completions` | `glm-5.3-flash` | 平价快速默认；候选 `glm-5.3-flashx`、`glm-5.3`，尚未用真实 Key 实测 |
 | 自定义 | 空 | 空 | 用于代理、自建网关或其他兼容服务 |
 
 预设模型名只是填写起点，服务商会更新或下线模型，请以对应平台当前文档为准。模型输入框支持任意自定义 ID，并保留预设模型作为候选提示。
@@ -214,6 +214,12 @@ BiliVideoChat.getStatus();
 - 应填写完整的 `.../chat/completions` 地址。
 - 如果只填写服务根地址，或以 `/v1`、`/v4`、`/api/paas/v4` 结尾，脚本会自动补上 `/chat/completions`。
 - 其他自定义路径会原样保留，不会再猜测或拼接。
+
+### 模型输入提示与键盘事件隔离
+
+模型名称仍是普通文本输入框，但设置了 `list="setting-model-options"` 并关联 `<datalist>`。选择预设时，脚本会动态更新候选列表，因此浏览器会出现原生的候选气泡；它只是填写辅助，不会限制输入其他模型 ID。
+
+工具面板在 Shadow DOM 宿主节点截断 `keydown`、`keypress`、`keyup`、`beforeinput`、`input` 和 `change` 的继续冒泡。事件先在工具内部完成输入、菜单键盘导航和表单提交，然后停止向页面传播，因此英文输入法下输入快捷键字符不会触发 B 站挂在 `document` 或 `window` 冒泡阶段的快捷键。若未来页面改用捕获阶段监听，这一隔离方式无法优先拦截。
 
 ### 兼容协议范围
 

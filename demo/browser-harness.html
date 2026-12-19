@@ -485,7 +485,7 @@
         const userMessage = requestBody?.messages?.[requestBody.messages.length - 1]?.content || '';
         check('请求发往 DeepSeek chat completions', request?.url === 'https://api.deepseek.com/chat/completions', request?.url);
         check('请求携带 Bearer API Key', request?.options?.headers?.Authorization === 'Bearer sk-local-integration-test');
-        check('请求模型为设置中的模型', requestBody?.model === 'deepseek-chat', requestBody?.model);
+        check('旧版 deepseek-chat 配置自动迁移为 deepseek-flash', requestBody?.model === 'deepseek-flash', requestBody?.model);
         check('system 包含基础规则', systemMessage.includes('时间必须来自字幕'));
         check('system 包含视频标题和 BV 号', systemMessage.includes('合成测试视频：字幕定位') && systemMessage.includes('BV1A3411z7V6'));
         check('system 包含带时间戳字幕', systemMessage.includes('[00:02] 关键点在于先定位字幕，再回到原视频观看。'));
@@ -521,7 +521,18 @@
         const layerRect = settingsLayer.getBoundingClientRect();
         const versionStyle = getComputedStyle(versionEl);
         check('设置页版本无边框无底色并位于保存按钮下方', versionEl.textContent === `版本 v${window.BiliVideoChat.getStatus().version}` && versionStyle.borderTopWidth === '0px' && versionStyle.backgroundColor === 'rgba(0, 0, 0, 0)' && versionStyle.color === 'rgb(138, 144, 152)' && actionsRect.bottom <= versionRect.top && versionRect.top - actionsRect.bottom >= 8 && layerRect.bottom - versionRect.bottom >= 8, JSON.stringify({text:versionEl.textContent,border:versionStyle.borderTopWidth,bg:versionStyle.backgroundColor,color:versionStyle.color,actionsBottom:actionsRect.bottom,versionTop:versionRect.top,versionBottom:versionRect.bottom,layerBottom:layerRect.bottom}));
-        check('设置页默认显示 DeepSeek、Endpoint、模型、auto 字幕偏好和后续问题开关', settingsInput?.value === 'sk-local-integration-test' && root.querySelector('#setting-provider')?.value === 'deepseek' && root.querySelector('#setting-endpoint')?.value === 'https://api.deepseek.com/chat/completions' && root.querySelector('#setting-model')?.value === 'deepseek-chat' && root.querySelector('#setting-preferred-subtitle-language')?.value === 'auto' && root.querySelector('#setting-followups')?.checked === true);
+        check('设置页默认显示 DeepSeek、Endpoint、迁移后模型、auto 字幕偏好和后续问题开关', settingsInput?.value === 'sk-local-integration-test' && root.querySelector('#setting-provider')?.value === 'deepseek' && root.querySelector('#setting-endpoint')?.value === 'https://api.deepseek.com/chat/completions' && root.querySelector('#setting-model')?.value === 'deepseek-flash' && root.querySelector('#setting-preferred-subtitle-language')?.value === 'auto' && root.querySelector('#setting-followups')?.checked === true);
+        const modelInput = root.querySelector('#setting-model');
+        check('模型输入通过原生 datalist 显示预设候选', modelInput?.getAttribute('list') === 'setting-model-options' && [...root.querySelectorAll('#setting-model-options option')].map((option) => option.value).join('|') === 'deepseek-flash|deepseek-v4-pro');
+        let pageShortcutHits = 0;
+        const countPageShortcut = () => { pageShortcutHits += 1; };
+        document.addEventListener('keydown', countPageShortcut);
+        window.addEventListener('keyup', countPageShortcut);
+        modelInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', code: 'KeyD', bubbles: true, composed: true }));
+        modelInput.dispatchEvent(new KeyboardEvent('keyup', { key: 'd', code: 'KeyD', bubbles: true, composed: true }));
+        document.removeEventListener('keydown', countPageShortcut);
+        window.removeEventListener('keyup', countPageShortcut);
+        check('工具输入框的键盘事件不会冒泡触发页面快捷键', pageShortcutHits === 0, String(pageShortcutHits));
         root.querySelector('#setting-followups').checked = false;
         root.querySelector('.primary-button').click();
         const disabledFollowUps = await waitFor(() => window.BiliVideoChat.getStatus().followUpsEnabled === false, 1000);
@@ -542,7 +553,7 @@
         const providerSelect = root.querySelector('#setting-provider');
         providerSelect.value = 'kimi';
         providerSelect.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-        check('选择 Kimi 预设会填入其 Endpoint 与起始模型', root.querySelector('#setting-endpoint')?.value === 'https://api.moonshot.cn/v1/chat/completions' && root.querySelector('#setting-model')?.value === 'moonshot-v1-8k');
+        check('选择 Kimi 预设会填入其 Endpoint 与当前起始模型', root.querySelector('#setting-endpoint')?.value === 'https://api.moonshot.cn/v1/chat/completions' && root.querySelector('#setting-model')?.value === 'kimi-k3.1-pro');
         providerSelect.value = 'custom';
         providerSelect.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
         check('自定义预设允许填写任意兼容地址和模型', root.querySelector('#setting-endpoint')?.value === '' && root.querySelector('#setting-model')?.value === '');
@@ -579,7 +590,7 @@
         const deepSeekRestored = await waitFor(
           () => {
             const current = window.BiliVideoChat.getStatus();
-            return current.endpoint === 'https://api.deepseek.com/chat/completions' && current.model === 'deepseek-chat' && current.preferredSubtitleLanguage === 'auto' && current.subtitleLanguage === '中文（自动生成）';
+            return current.endpoint === 'https://api.deepseek.com/chat/completions' && current.model === 'deepseek-flash' && current.preferredSubtitleLanguage === 'auto' && current.subtitleLanguage === '中文（自动生成）';
           },
           3000,
         );
@@ -619,7 +630,7 @@
         entry.click();
         check('重新打开后保留同一视频的对话', Boolean(root.querySelector('.message-row.assistant')));
         const status = window.BiliVideoChat.getStatus();
-        check('桥接状态可被现有脚本读取', status.subtitleReady && !status.subtitleLoading && status.messages === 4 && status.model === 'deepseek-chat' && status.followUpsEnabled === true && status.lastFollowUps === 3);
+        check('桥接状态可被现有脚本读取', status.subtitleReady && !status.subtitleLoading && status.messages === 4 && status.model === 'deepseek-flash' && status.followUpsEnabled === true && status.lastFollowUps === 3);
 
         // 模拟 B 站自动播放：URL、工具栏、右侧栏和标题都由站点刷新，面板保持打开。
         history.pushState({}, '', '/video/BV1NextDemo01/?p=2');

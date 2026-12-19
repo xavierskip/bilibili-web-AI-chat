@@ -50,6 +50,9 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(source.includes('data-action="toggle-subtitle-menu"'));
   assert.ok(source.includes('data-action="select-subtitle-track"'));
   assert.ok(source.includes('@keyframes subtitle-menu-in'));
+  assert.ok(source.includes("const HOST_ISOLATED_EVENTS = ['keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'change']"));
+  assert.ok(source.includes('this.hostEventGuard = (event) => event.stopPropagation()'));
+  assert.ok(source.includes('list="setting-model-options"'));
   assert.ok(!source.includes('empty-subtitle-chevron'));
   assert.ok(!source.includes('⌄'));
   assert.ok(source.includes('字幕已就绪，可以开始提问'));
@@ -441,6 +444,29 @@ test('API Endpoint 支持服务商预设、根地址补全、自定义模型与�
   assert.equal(core.detectApiPresetId('https://api.example.test/v1/chat/completions'), 'custom');
   assert.equal(core.getApiServiceLabel('https://api.example.test/v1/chat/completions'), 'api.example.test');
   assert.equal(core.getApiServiceLabel('https://api.moonshot.cn/v1/chat/completions'), 'Kimi / Moonshot');
+});
+
+test('模型预设与旧 DeepSeek 配置迁移保持当前官方命名', () => {
+  const deepseek = core.getApiPreset('deepseek');
+  assert.equal(deepseek.model, 'deepseek-flash');
+  assert.deepEqual(plain(deepseek.models), ['deepseek-flash', 'deepseek-v4-pro']);
+  assert.deepEqual(plain(core.getApiPreset('kimi').models), [
+    'kimi-k3.1-pro',
+    'kimi-k3',
+  ]);
+  assert.equal(core.getApiPreset('glm').model, 'glm-5.3-flash');
+  assert.deepEqual(plain(core.getApiPreset('glm').models), [
+    'glm-5.3-flash',
+    'glm-5.3-flashx',
+    'glm-5.3',
+  ]);
+
+  assert.equal(core.migrateLegacyApiModel(core.DEEPSEEK_ENDPOINT, 'deepseek-chat'), 'deepseek-flash');
+  assert.equal(core.migrateLegacyApiModel(core.DEEPSEEK_ENDPOINT, 'deepseek-reasoner'), 'deepseek-v4-pro');
+  assert.equal(
+    core.migrateLegacyApiModel('https://proxy.example.test/v1/chat/completions', 'deepseek-chat'),
+    'deepseek-chat',
+  );
 });
 
 test('OpenAI 兼容客户端会把自定义 Endpoint 和模型原样用于请求', async () => {

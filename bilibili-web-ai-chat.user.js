@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.9.6
+// @version      0.10.1
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @match        https://www.bilibili.com/video/*
@@ -21,9 +21,13 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.9.6';
+  const APP_VERSION = '0.10.1';
   const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
-  const DEFAULT_MODEL = 'deepseek-chat';
+  const DEFAULT_MODEL = 'deepseek-flash';
+  const LEGACY_DEEPSEEK_MODEL_MAP = {
+    'deepseek-chat': 'deepseek-flash',
+    'deepseek-reasoner': 'deepseek-v4-pro',
+  };
   const BILIBILI_VIEW_API = 'https://api.bilibili.com/x/web-interface/view';
   const BILIBILI_PLAYER_API = 'https://api.bilibili.com/x/player/wbi/v2';
   const REQUEST_TIMEOUT_MS = 120000;
@@ -34,6 +38,7 @@
   const MAX_STORED_MESSAGES = 60;
   const PAGE_SYNC_INTERVAL_MS = 1000;
   const HYDRATION_SETTLE_MS = 350;
+  const HOST_ISOLATED_EVENTS = ['keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'change'];
   const STORAGE_KEYS = {
     settings: 'bili-video-chat.settings.v1',
     conversationPrefix: 'bili-video-chat.conversation.v1:',
@@ -55,21 +60,21 @@
       label: 'DeepSeek（默认）',
       endpoint: DEEPSEEK_ENDPOINT,
       model: DEFAULT_MODEL,
-      models: ['deepseek-chat', 'deepseek-reasoner'],
+      models: ['deepseek-flash', 'deepseek-v4-pro'],
     },
     {
       id: 'kimi',
       label: 'Kimi / Moonshot',
       endpoint: 'https://api.moonshot.cn/v1/chat/completions',
-      model: 'moonshot-v1-8k',
-      models: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'],
+      model: 'kimi-k3.1-pro',
+      models: ['kimi-k3.1-pro', 'kimi-k3'],
     },
     {
       id: 'glm',
       label: '智谱 GLM',
       endpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
-      model: 'glm-4-plus',
-      models: ['glm-4-plus', 'glm-4-air', 'glm-4-flash'],
+      model: 'glm-5.3-flash',
+      models: ['glm-5.3-flash', 'glm-5.3-flashx', 'glm-5.3'],
     },
     {
       id: 'custom',
@@ -161,6 +166,17 @@
     } catch (_error) {
       return '模型服务';
     }
+  }
+
+  function migrateLegacyApiModel(endpoint, model) {
+    const normalizedModel = cleanText(model);
+    if (
+      normalizeApiEndpoint(endpoint) === DEEPSEEK_ENDPOINT &&
+      LEGACY_DEEPSEEK_MODEL_MAP[normalizedModel]
+    ) {
+      return LEGACY_DEEPSEEK_MODEL_MAP[normalizedModel];
+    }
+    return normalizedModel;
   }
 
   function escapeHtml(value) {
@@ -1259,7 +1275,8 @@
       normalizeApiEndpoint(typeof saved.endpoint === 'string' ? saved.endpoint : '') ||
       DEEPSEEK_ENDPOINT;
     const savedModel = typeof saved.model === 'string' ? cleanText(saved.model) : '';
-    const model = savedModel || (endpoint === DEEPSEEK_ENDPOINT ? DEFAULT_MODEL : '');
+    const migratedModel = migrateLegacyApiModel(endpoint, savedModel);
+    const model = migratedModel || (endpoint === DEEPSEEK_ENDPOINT ? DEFAULT_MODEL : '');
     return {
       apiKey: typeof saved.apiKey === 'string' ? saved.apiKey.trim() : '',
       endpoint,
@@ -2887,6 +2904,7 @@
       this.handleShadowChange = (event) => this.onShadowChange(event);
       this.handleShadowKeydown = (event) => this.onShadowKeydown(event);
       this.handleShadowSubmit = (event) => this.onShadowSubmit(event);
+      this.hostEventGuard = (event) => event.stopPropagation();
     }
 
     start() {
@@ -2948,6 +2966,11 @@
       this.pageWindow.removeEventListener('bili-video-chat:subtitle', this.bridgeEventHandler);
       document.removeEventListener('bili-video-chat:subtitle', this.bridgeEventHandler);
       if (this.host) this.host.remove();
+      if (this.host) {
+        HOST_ISOLATED_EVENTS.forEach((type) =>
+          this.host.removeEventListener(type, this.hostEventGuard),
+        );
+      }
       if (this.entryWrap) this.entryWrap.remove();
       if (this.toolbarStyle) this.toolbarStyle.remove();
     }
@@ -3131,6 +3154,9 @@
       host.className = 'bili-video-chat-host';
       host.dataset.theme = this.state.theme;
       host.hidden = !this.state.panelOpen;
+      HOST_ISOLATED_EVENTS.forEach((type) =>
+        host.addEventListener(type, this.hostEventGuard),
+      );
       const shadow = host.attachShadow({ mode: 'open' });
       shadow.innerHTML = `<style>${CHAT_STYLE}</style>`;
       this.host = host;
@@ -4210,6 +4236,7 @@
     formatTimestamp,
     getApiPreset,
     getApiServiceLabel,
+    migrateLegacyApiModel,
     normalizeApiEndpoint,
     normalizeFollowUpSuggestions,
     normalizeSubtitleLanguagePreference,
