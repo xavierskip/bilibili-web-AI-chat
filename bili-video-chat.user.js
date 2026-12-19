@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/local/bili-video-chat
-// @version      0.8.1
+// @version      0.8.5
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       Bili Subtitle
 // @match        https://www.bilibili.com/video/*
@@ -21,7 +21,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.8.1';
+  const APP_VERSION = '0.8.5';
   const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
   const DEFAULT_MODEL = 'deepseek-chat';
   const BILIBILI_VIEW_API = 'https://api.bilibili.com/x/web-interface/view';
@@ -1348,6 +1348,10 @@
       color: #18191c;
       background: #f1f2f3;
     }
+    .icon-button[data-action="clear"]:not(:disabled):hover {
+      color: #e5484d;
+      background: #fff0ef;
+    }
     .icon-button:focus-visible,
     .send-button:focus-visible,
     .prompt-chip:focus-visible,
@@ -1817,27 +1821,44 @@
       background: rgba(255, 255, 255, .985);
       backdrop-filter: blur(4px);
     }
-    .settings-heading {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin: 0 0 3px;
-    }
     .settings-title {
-      margin: 0;
+      margin: 0 0 3px;
       color: #18191c;
       font-size: 16px;
       font-weight: 650;
     }
+    .settings-back-button {
+      display: inline-flex;
+      align-items: center;
+      align-self: flex-start;
+      flex: 0 0 32px;
+      gap: 5px;
+      height: 32px;
+      min-height: 32px;
+      margin: 0 0 8px;
+      padding: 0 10px 0 7px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: #61666d;
+      font-size: 12px;
+      font-weight: 550;
+      cursor: pointer;
+      transition: color .15s ease, background-color .15s ease;
+    }
+    .settings-back-button:hover {
+      color: #18191c;
+      background: #f1f2f3;
+    }
+    .settings-back-button:focus-visible {
+      outline: 2px solid #00aeec;
+      outline-offset: 1px;
+    }
     .settings-version {
-      flex: 0 0 auto;
-      padding: 2px 7px;
-      border: 1px solid #d7e8ef;
-      border-radius: 99px;
-      background: #f4fbfe;
-      color: #28749a;
-      font: 600 11px/16px ui-monospace, SFMono-Regular, Consolas, monospace;
+      margin: 0 0 2px;
+      color: #8a9098;
+      font: 500 11px/16px ui-monospace, SFMono-Regular, Consolas, monospace;
+      text-align: center;
       white-space: nowrap;
     }
     .settings-desc {
@@ -1848,9 +1869,8 @@
     }
     #settings-form {
       display: flex;
-      flex: 1 1 auto;
+      flex: 1 0 auto;
       flex-direction: column;
-      min-height: 0;
     }
     .field {
       display: block;
@@ -1940,6 +1960,7 @@
       justify-content: flex-end;
       gap: 8px;
       margin-top: auto;
+      margin-bottom: 12px;
       padding-top: 10px;
     }
     .primary-button,
@@ -2016,6 +2037,10 @@
     :host([data-theme="dark"]) .icon-button:hover {
       color: #f3f4f6;
       background: #26282c;
+    }
+    :host([data-theme="dark"]) .icon-button[data-action="clear"]:not(:disabled):hover {
+      color: #ff8a84;
+      background: #3a2020;
     }
     :host([data-theme="dark"]) .message-scroller {
       background: #17181a;
@@ -2182,10 +2207,15 @@
     :host([data-theme="dark"]) .settings-title {
       color: #f0f1f3;
     }
+    :host([data-theme="dark"]) .settings-back-button {
+      color: #a2a7ae;
+    }
+    :host([data-theme="dark"]) .settings-back-button:hover {
+      color: #f0f1f3;
+      background: #26282c;
+    }
     :host([data-theme="dark"]) .settings-version {
-      border-color: #2d4652;
-      background: #182b34;
-      color: #82d7f3;
+      color: #858b93;
     }
     :host([data-theme="dark"]) .settings-desc {
       color: #989ea6;
@@ -2259,6 +2289,9 @@
     </svg>`,
     trash: `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="M4.3 6.1h11.4M7.7 6.1V4.3h4.6v1.8M6 6.1l.65 9.1c.05.72.65 1.28 1.37 1.28h3.96c.72 0 1.32-.56 1.37-1.28L14 6.1M8.4 8.6v4.9M11.6 8.6v4.9" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>`,
+    back: `<svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M9.2 4.8 4 10l5.2 5.2M4.5 10h10.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>`,
     close: `<svg width="17" height="17" viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="m5.2 5.2 9.6 9.6M14.8 5.2l-9.6 9.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
@@ -3494,10 +3527,8 @@
         .join('');
       return `
         <section class="settings-layer" aria-label="模型接口设置">
-          <div class="settings-heading">
-            <h2 class="settings-title">模型接口设置</h2>
-            <span class="settings-version" title="当前油猴脚本版本">v${escapeHtml(APP_VERSION)}</span>
-          </div>
+          <button type="button" class="settings-back-button" data-action="cancel-settings" aria-label="返回对话" title="返回对话">${ICONS.back}<span>返回</span></button>
+          <h2 class="settings-title">模型接口设置</h2>
           <p class="settings-desc">默认使用 DeepSeek，也支持 Kimi、GLM 及其他 OpenAI Chat Completions 兼容服务。API Key 只保存在本机，并会发送到你填写的 Endpoint。</p>
           <form id="settings-form" autocomplete="off">
             <label class="field">
@@ -3538,6 +3569,7 @@
               <button type="button" class="secondary-button" data-action="cancel-settings">取消</button>
               <button type="submit" class="primary-button">保存设置</button>
             </div>
+            <div class="settings-version" title="当前油猴脚本版本">版本 v${escapeHtml(APP_VERSION)}</div>
           </form>
         </section>
       `;

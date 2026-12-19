@@ -41,7 +41,16 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(source.includes("header.querySelector('.bili-header__menu, .bili-header--mini, .bili-header--fixed')"));
   assert.ok(source.includes('<span>发问</span>'));
   assert.ok(source.includes('class="settings-version"'));
+  assert.ok(source.includes('class="settings-back-button"'));
+  assert.ok(source.includes('flex: 0 0 32px'));
+  assert.ok(source.includes('min-height: 32px'));
+  assert.ok(source.includes('>版本 v${escapeHtml(APP_VERSION)}</div>'));
   assert.ok(source.includes('escapeHtml(APP_VERSION)'));
+  assert.ok(source.indexOf('class="settings-actions"') < source.indexOf('class="settings-version"'));
+  assert.ok(!source.includes('settings-heading'));
+  assert.ok(source.includes('.icon-button[data-action="clear"]:not(:disabled):hover'));
+  assert.ok(source.includes(':host([data-theme="dark"]) .icon-button[data-action="clear"]:not(:disabled):hover'));
+  assert.ok(source.includes('back: `<svg'));
   assert.ok(source.includes('Math.ceil(playerRect.height)'));
   assert.ok(!source.includes('Math.max(440'));
   assert.ok(source.includes('this.syncPanelDimensions();'));

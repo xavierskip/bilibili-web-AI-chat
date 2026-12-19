@@ -402,7 +402,18 @@
 
         root.querySelector('[data-action="settings"]').click();
         const settingsInput = root.querySelector('#setting-api-key');
-        check('设置页显示当前脚本版本', root.querySelector('.settings-version')?.textContent === `v${window.BiliVideoChat.getStatus().version}`);
+        const settingsLayer = root.querySelector('.settings-layer');
+        const backButton = root.querySelector('.settings-back-button');
+        const backRect = backButton.getBoundingClientRect();
+        const settingsTitleRect = root.querySelector('.settings-title').getBoundingClientRect();
+        check('设置页左上角返回按钮保持 32px 高度不被压缩', backButton.textContent.includes('返回') && backRect.left <= settingsTitleRect.left + 1 && backRect.top < settingsTitleRect.top && Math.abs(backRect.height - 32) < 0.5 && getComputedStyle(backButton).height === '32px', `${backRect.width} × ${backRect.height}`);
+        settingsLayer.scrollTop = settingsLayer.scrollHeight;
+        const versionEl = root.querySelector('.settings-version');
+        const actionsRect = root.querySelector('.settings-actions').getBoundingClientRect();
+        const versionRect = versionEl.getBoundingClientRect();
+        const layerRect = settingsLayer.getBoundingClientRect();
+        const versionStyle = getComputedStyle(versionEl);
+        check('设置页版本无边框无底色并位于保存按钮下方', versionEl.textContent === `版本 v${window.BiliVideoChat.getStatus().version}` && versionStyle.borderTopWidth === '0px' && versionStyle.backgroundColor === 'rgba(0, 0, 0, 0)' && versionStyle.color === 'rgb(138, 144, 152)' && actionsRect.bottom <= versionRect.top && versionRect.top - actionsRect.bottom >= 8 && layerRect.bottom - versionRect.bottom >= 8, JSON.stringify({text:versionEl.textContent,border:versionStyle.borderTopWidth,bg:versionStyle.backgroundColor,color:versionStyle.color,actionsBottom:actionsRect.bottom,versionTop:versionRect.top,versionBottom:versionRect.bottom,layerBottom:layerRect.bottom}));
         check('设置页默认显示 DeepSeek、Endpoint、模型和后续问题开关', settingsInput?.value === 'sk-local-integration-test' && root.querySelector('#setting-provider')?.value === 'deepseek' && root.querySelector('#setting-endpoint')?.value === 'https://api.deepseek.com/chat/completions' && root.querySelector('#setting-model')?.value === 'deepseek-chat' && root.querySelector('#setting-followups')?.checked === true);
         root.querySelector('#setting-followups').checked = false;
         root.querySelector('.primary-button').click();
@@ -418,7 +429,7 @@
 
         root.querySelector('[data-action="settings"]').click();
         root.querySelector('[data-action="cancel-settings"]').click();
-        check('取消设置后回到对话界面', !root.querySelector('.settings-layer') && Boolean(root.querySelector('.message-row.assistant')));
+        check('点击左上角返回按钮后回到对话界面', !root.querySelector('.settings-layer') && Boolean(root.querySelector('.message-row.assistant')));
 
         root.querySelector('[data-action="settings"]').click();
         const providerSelect = root.querySelector('#setting-provider');
@@ -468,6 +479,12 @@
         const darkPanel = root.querySelector('.chat-panel');
         check('B 站切换到深色 CSS 后聊天宿主与入口同步切换', Boolean(darkApplied) && window.BiliVideoChat.getStatus().theme === 'dark');
         check('深色模式下聊天面板使用深色背景和文字', getComputedStyle(darkPanel).backgroundColor === 'rgb(23, 24, 26)' && getComputedStyle(darkPanel).color === 'rgb(231, 233, 235)');
+        root.querySelector('[data-action="settings"]').click();
+        const darkSettingsLayer = root.querySelector('.settings-layer');
+        darkSettingsLayer.scrollTop = darkSettingsLayer.scrollHeight;
+        const darkVersionStyle = getComputedStyle(root.querySelector('.settings-version'));
+        check('深色模式下版本文字清晰且仍无边框背景', darkVersionStyle.color === 'rgb(133, 139, 147)' && darkVersionStyle.borderTopWidth === '0px' && darkVersionStyle.backgroundColor === 'rgba(0, 0, 0, 0)');
+        root.querySelector('[data-action="cancel-settings"]').click();
         themeLink.setAttribute('href', 'data:text/css,/*/light.css*/');
         const lightRestored = await waitFor(
           () => host.dataset.theme === 'light' && entryWrap.dataset.theme === 'light' && getComputedStyle(root.querySelector('.chat-panel')).backgroundColor === 'rgb(255, 255, 255)',
