@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.8.5
+// @version      0.9.6
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @match        https://www.bilibili.com/video/*
@@ -21,7 +21,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.8.5';
+  const APP_VERSION = '0.9.6';
   const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
   const DEFAULT_MODEL = 'deepseek-chat';
   const BILIBILI_VIEW_API = 'https://api.bilibili.com/x/web-interface/view';
@@ -37,6 +37,17 @@
   const STORAGE_KEYS = {
     settings: 'bili-video-chat.settings.v1',
     conversationPrefix: 'bili-video-chat.conversation.v1:',
+    subtitleTrackPrefix: 'bili-video-chat.subtitle-track.v1:',
+  };
+  const SUBTITLE_LANGUAGE_ALIASES = {
+    zh: ['zh', 'chinese', '中文', '中', '汉语', '普通话'],
+    en: ['en', 'english', '英文', '英语'],
+    ja: ['ja', 'japanese', '日文', '日语', '日本語'],
+    ko: ['ko', 'korean', '韩文', '韩语', '한국어'],
+    es: ['es', 'spanish', '西班牙语', '西班牙文'],
+    fr: ['fr', 'french', '法语', '法文'],
+    de: ['de', 'german', '德语', '德文'],
+    ru: ['ru', 'russian', '俄语', '俄文'],
   };
   const API_PRESETS = [
     {
@@ -949,7 +960,73 @@
     };
   }
 
-  function extractBilibiliSubtitleSource(viewPayload, playerPayload, partNumber = 1) {
+  function normalizeSubtitleLanguagePreference(value) {
+    const raw = cleanText(value).toLowerCase().replace(/_/g, '-');
+    if (!raw || raw === 'auto' || raw === 'none') return 'auto';
+    for (const [code, aliases] of Object.entries(SUBTITLE_LANGUAGE_ALIASES)) {
+      if (aliases.some((alias) => raw === alias.toLowerCase())) return code;
+    }
+    return raw;
+  }
+
+  function subtitleTrackMatchesLanguage(track, preferredLanguage) {
+    const preference = normalizeSubtitleLanguagePreference(preferredLanguage);
+    if (preference === 'auto') return true;
+    const lan = cleanText(track && track.lan).toLowerCase().replace(/_/g, '-');
+    const language = cleanText(track && track.language).toLowerCase();
+    if (!lan && !language) return false;
+    if (lan === preference || lan.startsWith(`${preference}-`) || lan.endsWith(`-${preference}`)) {
+      return true;
+    }
+    if (lan.split(/[-/]/).includes(preference)) return true;
+    const baseCode = preference.split('-')[0];
+    const aliases = SUBTITLE_LANGUAGE_ALIASES[baseCode] || [baseCode];
+    const haystack = `${lan} ${language}`;
+    return aliases.some((alias) => haystack.includes(String(alias).toLowerCase()));
+  }
+
+  function buildBilibiliSubtitleTracks(list) {
+    const tracks = [];
+    for (let index = 0; index < list.length; index += 1) {
+      const item = list[index];
+      if (!item || typeof item !== 'object') continue;
+      const urls = [item.subtitle_url, item.subtitle_url_v2]
+        .map(absoluteBilibiliUrl)
+        .filter(Boolean);
+      const uniqueUrls = [...new Set(urls)];
+      if (!uniqueUrls.length) continue;
+      const lan = cleanText(item.lan);
+      const language = cleanText(item.lan_doc || item.lan || `字幕轨 ${index + 1}`);
+      const id = item.id_str ?? item.id ?? null;
+      tracks.push({
+        index,
+        key: `${lan || 'track'}:${id ?? 'noid'}:${index}`,
+        lan,
+        language,
+        urls: uniqueUrls,
+        id,
+        type: item.type ?? null,
+        aiType: item.ai_type ?? null,
+      });
+    }
+    const languageCounts = new Map();
+    tracks.forEach((track) => {
+      const key = track.language.toLowerCase();
+      languageCounts.set(key, (languageCounts.get(key) || 0) + 1);
+    });
+    return tracks.map((track) => {
+      const parts = [track.language];
+      if (track.lan && track.lan.toLowerCase() !== track.language.toLowerCase()) {
+        parts.push(track.lan);
+      }
+      if ((languageCounts.get(track.language.toLowerCase()) || 0) > 1) {
+        parts.push(`轨道 ${track.index + 1}`);
+      }
+      return { ...track, label: parts.join(' · ') };
+    });
+  }
+
+  function extractBilibiliSubtitleTracks(viewPayload, playerPayload, partNumber = 1) {
     const video = extractBilibiliViewPage(viewPayload, partNumber);
     if (!playerPayload || playerPayload.code !== 0 || !playerPayload.data) {
       const message = cleanText(
@@ -967,21 +1044,48 @@
         'NO_SUBTITLE',
       );
     }
-    const pick =
-      list.find((item) => String(item.lan || '').toLowerCase().includes('zh')) ||
-      list.find((item) => String(item.lan_doc || '').includes('中')) ||
-      list[0];
-    const urls = [pick.subtitle_url, pick.subtitle_url_v2]
-      .map(absoluteBilibiliUrl)
-      .filter(Boolean);
-    if (!urls.length) {
+    const tracks = buildBilibiliSubtitleTracks(list);
+    if (!tracks.length) {
+      throw new SubtitleFetchError('B 站返回了字幕条目，但没有可下载的字幕地址。', 'MISSING_SUBTITLE_URL');
+    }
+    return { ...video, tracks };
+  }
+
+  function pickBilibiliSubtitleTrack(
+    tracks,
+    preferredLanguage = 'zh',
+    preferredTrackKey = '',
+  ) {
+    if (!Array.isArray(tracks) || !tracks.length) return null;
+    const stored = cleanText(preferredTrackKey);
+    if (stored) {
+      const matchedStored = tracks.find((track) => track.key === stored);
+      if (matchedStored) return matchedStored;
+    }
+    const preference = normalizeSubtitleLanguagePreference(preferredLanguage);
+    if (preference === 'auto') return tracks[0];
+    return tracks.find((track) => subtitleTrackMatchesLanguage(track, preference)) || tracks[0];
+  }
+
+  function extractBilibiliSubtitleSource(
+    viewPayload,
+    playerPayload,
+    partNumber = 1,
+    preferredLanguage = 'zh',
+    preferredTrackKey = '',
+  ) {
+    const { tracks, ...video } = extractBilibiliSubtitleTracks(viewPayload, playerPayload, partNumber);
+    const pick = pickBilibiliSubtitleTrack(tracks, preferredLanguage, preferredTrackKey);
+    if (!pick || !pick.urls.length) {
       throw new SubtitleFetchError('B 站返回了字幕条目，但没有可下载的字幕地址。', 'MISSING_SUBTITLE_URL');
     }
     return {
       ...video,
-      urls: [...new Set(urls)],
+      urls: pick.urls,
       lan: cleanText(pick.lan),
-      language: cleanText(pick.lan_doc || pick.lan),
+      language: cleanText(pick.language),
+      tracks,
+      track: pick,
     };
   }
 
@@ -1064,7 +1168,13 @@
       `${BILIBILI_PLAYER_API}?bvid=${encodeURIComponent(bvid)}&cid=${encodeURIComponent(video.cid)}`,
       '字幕列表',
     );
-    const source = extractBilibiliSubtitleSource(viewPayload, playerPayload, part);
+    const source = extractBilibiliSubtitleSource(
+      viewPayload,
+      playerPayload,
+      part,
+      options.preferredLanguage || 'zh',
+      options.preferredTrackKey || '',
+    );
 
     let subtitleRaw = null;
     let lastError = null;
@@ -1089,6 +1199,8 @@
       subtitle,
       title: source.title,
       pageTitle: source.pageTitle,
+      tracks: source.tracks,
+      selectedTrack: source.track,
       meta: {
         source: 'bilibili',
         bvid: source.bvid || bvid,
@@ -1096,6 +1208,7 @@
         cid: source.cid,
         lan: source.lan,
         language: source.language,
+        trackKey: source.track.key,
       },
     };
   }
@@ -1151,6 +1264,9 @@
       apiKey: typeof saved.apiKey === 'string' ? saved.apiKey.trim() : '',
       endpoint,
       model,
+      preferredSubtitleLanguage: cleanText(saved.preferredSubtitleLanguage)
+        ? normalizeSubtitleLanguagePreference(saved.preferredSubtitleLanguage)
+        : 'auto',
       followUpsEnabled: saved.followUpsEnabled !== false,
     };
   }
@@ -1331,6 +1447,114 @@
       gap: 1px;
       flex: 0 0 auto;
     }
+    .empty-subtitle-control {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      margin-right: 1px;
+      color: #008acd;
+    }
+    .empty-subtitle-trigger {
+      appearance: none;
+      display: inline;
+      margin: 0;
+      padding: 1px 3px 2px;
+      border: 0;
+      border-bottom: 1px dashed rgba(0, 138, 205, .62);
+      border-radius: 0;
+      background: transparent;
+      color: #008acd;
+      font: inherit;
+      line-height: inherit;
+      cursor: pointer;
+      transition: color .15s ease, border-color .15s ease, background-color .15s ease;
+    }
+    .empty-subtitle-trigger:hover:not(:disabled),
+    .empty-subtitle-trigger[aria-expanded="true"] {
+      border-bottom-style: solid;
+      color: #0077b3;
+      background: #eaf7fd;
+    }
+    .empty-subtitle-trigger:focus-visible {
+      outline: 2px solid #00aeec;
+      outline-offset: 1px;
+    }
+    .empty-subtitle-trigger:disabled {
+      opacity: .65;
+      cursor: wait;
+    }
+    .empty-subtitle-menu {
+      position: absolute;
+      top: calc(100% + 9px);
+      left: 50%;
+      z-index: 8;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      width: max-content;
+      min-width: 140px;
+      max-width: 250px;
+      max-height: 190px;
+      padding: 4px;
+      overflow-y: auto;
+      border: 0;
+      border-radius: 10px;
+      background: #fff;
+      box-shadow: 0 12px 30px rgba(24, 25, 28, .18), 0 2px 8px rgba(24, 25, 28, .08);
+      text-align: left;
+      transform: translateX(-50%);
+      animation: subtitle-menu-in .16s ease-out;
+    }
+    .empty-subtitle-option {
+      appearance: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      margin: 0;
+      padding: 7px 9px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: #4b5159;
+      font-size: 12px;
+      line-height: 1.5;
+      text-align: left;
+      white-space: normal;
+      cursor: pointer;
+      transition: color .14s ease, background-color .14s ease;
+    }
+    .empty-subtitle-option:hover {
+      color: #007ba9;
+      background: #f1f9fc;
+    }
+    .empty-subtitle-option:focus-visible {
+      outline: 2px solid #00aeec;
+      outline-offset: -2px;
+    }
+    .empty-subtitle-option.is-selected {
+      color: #0077b3;
+      background: #e9f7fd;
+      font-weight: 600;
+    }
+    .empty-subtitle-option-check {
+      flex: 0 0 auto;
+      color: #00a6e0;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    @keyframes subtitle-menu-in {
+      from {
+        opacity: 0;
+        transform: translate(-50%, -4px) scale(.98);
+      }
+      to {
+        opacity: 1;
+        transform: translate(-50%, 0) scale(1);
+      }
+    }
+    .empty-subtitle-plain { color: inherit; }
     .icon-button {
       display: grid;
       place-items: center;
@@ -1611,7 +1835,7 @@
       font-weight: 650;
     }
     .empty-desc {
-      max-width: 280px;
+      max-width: 300px;
       margin: 5px 0 15px;
       color: #7b8189;
       font-size: 12px;
@@ -1872,6 +2096,45 @@
       flex: 1 0 auto;
       flex-direction: column;
     }
+    .settings-group {
+      padding: 0 0 10px;
+    }
+    .settings-group + .settings-group {
+      margin-top: 2px;
+      padding-top: 12px;
+      border-top: 1px solid #edf0f2;
+    }
+    .settings-group-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin: 0 0 10px;
+      color: #7f858d;
+      font-size: 11px;
+      font-weight: 650;
+      line-height: 16px;
+      letter-spacing: .04em;
+    }
+    .settings-group-icon {
+      display: grid;
+      place-items: center;
+      width: 22px;
+      height: 22px;
+      flex: 0 0 22px;
+      border-radius: 6px;
+    }
+    .settings-group-icon--subtitle {
+      color: #009bd4;
+      background: #e8f7fd;
+    }
+    .settings-group-icon--model {
+      color: #675ef0;
+      background: #efefff;
+    }
+    .settings-group-icon--chat {
+      color: #159b6d;
+      background: #eaf8f2;
+    }
     .field {
       display: block;
       margin-bottom: 13px;
@@ -2018,6 +2281,35 @@
     :host([data-theme="dark"]) .panel-header {
       border-bottom-color: #282a2e;
       background: linear-gradient(180deg, #1c1e21 0%, #17181a 100%);
+    }
+    :host([data-theme="dark"]) .empty-subtitle-trigger {
+      border-bottom-color: rgba(88, 205, 244, .62);
+      color: #58cdf4;
+    }
+    :host([data-theme="dark"]) .empty-subtitle-trigger:hover:not(:disabled),
+    :host([data-theme="dark"]) .empty-subtitle-trigger[aria-expanded="true"] {
+      border-bottom-style: solid;
+      color: #83ddf7;
+      background: #17323e;
+    }
+    :host([data-theme="dark"]) .empty-subtitle-menu {
+      border: 0;
+      background: #1f2124;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, .5), 0 3px 9px rgba(0, 0, 0, .3);
+    }
+    :host([data-theme="dark"]) .empty-subtitle-option {
+      color: #c3c7cc;
+    }
+    :host([data-theme="dark"]) .empty-subtitle-option:hover {
+      color: #83ddf7;
+      background: #232b30;
+    }
+    :host([data-theme="dark"]) .empty-subtitle-option.is-selected {
+      color: #7bdcf7;
+      background: #173744;
+    }
+    :host([data-theme="dark"]) .empty-subtitle-option-check {
+      color: #58cdf4;
     }
     :host([data-theme="dark"]) .brand-title {
       color: #f0f1f3;
@@ -2220,6 +2512,24 @@
     :host([data-theme="dark"]) .settings-desc {
       color: #989ea6;
     }
+    :host([data-theme="dark"]) .settings-group + .settings-group {
+      border-top-color: #2b2d31;
+    }
+    :host([data-theme="dark"]) .settings-group-title {
+      color: #9298a0;
+    }
+    :host([data-theme="dark"]) .settings-group-icon--subtitle {
+      color: #58cdf4;
+      background: #17323e;
+    }
+    :host([data-theme="dark"]) .settings-group-icon--model {
+      color: #a29cff;
+      background: #252447;
+    }
+    :host([data-theme="dark"]) .settings-group-icon--chat {
+      color: #62d5ac;
+      background: #17352b;
+    }
     :host([data-theme="dark"]) .field-label {
       color: #d2d5d9;
     }
@@ -2301,6 +2611,22 @@
     </svg>`,
     stop: `<svg width="15" height="15" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
       <rect x="5" y="5" width="10" height="10" rx="1.5"/>
+    </svg>`,
+    subtitleGroup: `<svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="2.5" y="4.2" width="15" height="11.6" rx="2.4" stroke="currentColor" stroke-width="1.55"/>
+      <path d="M6 8.4h8M6 11.8h5.3" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+    </svg>`,
+    modelGroup: `<svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M3 6h4.2M10.8 6H17M3 10h8.2M14.8 10H17M3 14h2.2M9.2 14H17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <circle cx="8.6" cy="6" r="1.65" stroke="currentColor" stroke-width="1.5"/>
+      <circle cx="13" cy="10" r="1.65" stroke="currentColor" stroke-width="1.5"/>
+      <circle cx="7.2" cy="14" r="1.65" stroke="currentColor" stroke-width="1.5"/>
+    </svg>`,
+    chatGroup: `<svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M4.2 4.2h11.6a2.1 2.1 0 0 1 2.1 2.1v6.3a2.1 2.1 0 0 1-2.1 2.1H9.3l-3.5 2.2a.55.55 0 0 1-.85-.46v-1.74h-.75a2.1 2.1 0 0 1-2.1-2.1V6.3a2.1 2.1 0 0 1 2.1-2.1Z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/>
+      <circle cx="6.6" cy="9.5" r=".95" fill="currentColor"/>
+      <circle cx="10" cy="9.5" r=".95" fill="currentColor"/>
+      <circle cx="13.4" cy="9.5" r=".95" fill="currentColor"/>
     </svg>`,
     empty: `<svg width="25" height="25" viewBox="0 0 28 28" fill="none" aria-hidden="true">
       <path d="M5.2 5.8h17.6A2.7 2.7 0 0 1 25.5 8.5v9.2a2.7 2.7 0 0 1-2.7 2.7h-8.2l-4.9 3.2a.7.7 0 0 1-1.1-.58v-2.62H5.2a2.7 2.7 0 0 1-2.7-2.7V8.5a2.7 2.7 0 0 1 2.7-2.7Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
@@ -2522,6 +2848,10 @@
         settingsOpen: false,
         settings: loadSettings(),
         subtitle: { ready: false, segments: [], text: '', meta: {}, receivedAt: 0 },
+        subtitleTracks: [],
+        selectedSubtitleTrackKey: '',
+        subtitleMenuOpen: false,
+        subtitleRequestId: 0,
         subtitleLoading: false,
         subtitleError: '',
         theme: detectPageTheme(),
@@ -2711,6 +3041,10 @@
       this.state.pageKey = nextKey;
       this.state.messages = this.loadConversation(nextKey);
       this.state.subtitle = { ready: false, segments: [], text: '', meta: {}, receivedAt: 0 };
+      this.state.subtitleTracks = [];
+      this.state.selectedSubtitleTrackKey = '';
+      this.state.subtitleMenuOpen = false;
+      this.state.subtitleRequestId += 1;
       this.state.subtitleLoading = false;
       this.state.subtitleError = '';
       this.state.draft = '';
@@ -2925,10 +3259,8 @@
           focusSelector: this.state.settingsOpen ? '#setting-api-key' : '#chat-input',
         });
       }
-      const description = normalized.segments.length
-        ? `${normalized.segments.length} 条字幕`
-        : `${normalized.text.length} 字字幕`;
-      this.showToast(`已载入 ${description}`);
+      const language = cleanText(this.state.subtitle.meta.language || this.state.subtitle.meta.lan);
+      this.showToast(language ? `已载入${language}字幕` : '已载入字幕');
       return {
         ready: true,
         segments: normalized.segments.length,
@@ -2938,16 +3270,30 @@
 
     clearSubtitle() {
       this.state.subtitle = { ready: false, segments: [], text: '', meta: {}, receivedAt: 0 };
+      this.state.subtitleTracks = [];
+      this.state.selectedSubtitleTrackKey = '';
+      this.state.subtitleMenuOpen = false;
+      this.state.subtitleRequestId += 1;
       this.state.subtitleLoading = false;
       this.state.subtitleError = '';
       if (this.state.panelOpen) this.render();
     }
 
-    async loadSubtitleFromBilibili() {
+    async loadSubtitleFromBilibili(options = {}) {
       const page = getPageInfo();
       const pageKey = page.key;
       if (!page.bvid || !pageKey) return;
-      if (this.state.subtitle.ready || this.state.subtitleLoading) return;
+      const force = options.force === true;
+      if (this.state.subtitleLoading && !force) return;
+      if (this.state.subtitle.ready && !force) return;
+      const hasExplicitTrackKey = Object.prototype.hasOwnProperty.call(options, 'trackKey');
+      const preferredTrackKey = hasExplicitTrackKey
+        ? cleanText(options.trackKey)
+        : options.useStoredPreference === false
+          ? ''
+          : this.loadStoredSubtitleTrackKey(pageKey);
+      const requestId = this.state.subtitleRequestId + 1;
+      this.state.subtitleRequestId = requestId;
 
       this.state.subtitleLoading = true;
       this.state.subtitleError = '';
@@ -2957,15 +3303,28 @@
         const result = await fetchBilibiliSubtitle({
           bvid: page.bvid,
           part: page.part,
+          preferredLanguage: this.state.settings.preferredSubtitleLanguage || 'zh',
+          preferredTrackKey,
         });
-        if (this.state.pageKey !== pageKey) return;
-        if (!this.state.subtitle.ready) this.setSubtitle(result.subtitle, result.meta);
+        if (this.state.pageKey !== pageKey || this.state.subtitleRequestId !== requestId) return;
+        this.state.subtitleTracks = Array.isArray(result.tracks) ? result.tracks : [];
+        this.state.selectedSubtitleTrackKey = result.selectedTrack
+          ? result.selectedTrack.key
+          : cleanText(result.meta.trackKey);
+        if (options.persistTrack && result.selectedTrack) {
+          this.saveStoredSubtitleTrack(result.selectedTrack, pageKey);
+        }
+        this.setSubtitle(result.subtitle, result.meta);
       } catch (error) {
-        if (this.state.pageKey !== pageKey) return;
-        this.state.subtitleError =
-          error && error.message ? error.message : '获取 B 站字幕失败，请稍后重试。';
+        if (this.state.pageKey !== pageKey || this.state.subtitleRequestId !== requestId) return;
+        const message = error && error.message ? error.message : '获取 B 站字幕失败，请稍后重试。';
+        if (this.state.subtitle.ready) {
+          this.showToast(message);
+        } else {
+          this.state.subtitleError = message;
+        }
       } finally {
-        if (this.state.pageKey === pageKey) {
+        if (this.state.pageKey === pageKey && this.state.subtitleRequestId === requestId) {
           this.state.subtitleLoading = false;
           if (this.state.panelOpen) {
             this.render({
@@ -2974,6 +3333,23 @@
           }
         }
       }
+    }
+
+    switchSubtitleTrack(trackIndex) {
+      this.state.subtitleMenuOpen = false;
+      if (this.state.subtitleLoading) return;
+      if (this.state.messages.length > 0) {
+        this.showToast('对话已开始，清空当前对话后才能切换字幕轨');
+        if (this.state.panelOpen) this.render();
+        return;
+      }
+      const track = this.state.subtitleTracks[Number(trackIndex)];
+      if (!track || track.key === this.state.selectedSubtitleTrackKey) return;
+      this.loadSubtitleFromBilibili({
+        force: true,
+        trackKey: track.key,
+        persistTrack: true,
+      });
     }
 
     getStatus() {
@@ -2987,6 +3363,10 @@
         subtitleReady: this.state.subtitle.ready,
         subtitleSegments: this.state.subtitle.segments.length,
         subtitleChars: this.state.subtitle.text.length,
+        subtitleTracks: this.state.subtitleTracks.length,
+        selectedSubtitleTrackKey: this.state.selectedSubtitleTrackKey,
+        subtitleLanguage: cleanText(this.state.subtitle.meta.language || this.state.subtitle.meta.lan),
+        preferredSubtitleLanguage: this.state.settings.preferredSubtitleLanguage || 'zh',
         subtitleLoading: this.state.subtitleLoading,
         subtitleError: this.state.subtitleError,
         theme: this.state.theme,
@@ -3004,6 +3384,26 @@
 
     getConversationStorageKey(pageKey = this.state.pageKey) {
       return `${STORAGE_KEYS.conversationPrefix}${pageKey}`;
+    }
+
+    getSubtitleTrackStorageKey(pageKey = this.state.pageKey) {
+      return `${STORAGE_KEYS.subtitleTrackPrefix}${pageKey}`;
+    }
+
+    loadStoredSubtitleTrackKey(pageKey = this.state.pageKey) {
+      if (!pageKey) return '';
+      const saved = storageGetJson(this.getSubtitleTrackStorageKey(pageKey), {});
+      return typeof saved.key === 'string' ? saved.key : '';
+    }
+
+    saveStoredSubtitleTrack(track, pageKey = this.state.pageKey) {
+      if (!pageKey || !track || !track.key) return;
+      storageSetJson(this.getSubtitleTrackStorageKey(pageKey), {
+        key: track.key,
+        lan: track.lan,
+        language: track.language,
+        updatedAt: Date.now(),
+      });
     }
 
     loadConversation(pageKey) {
@@ -3030,7 +3430,10 @@
       this.state.messages = [];
       this.state.draft = '';
       this.state.lastError = '';
+      this.state.subtitleMenuOpen = false;
       storageDelete(this.getConversationStorageKey());
+      storageDelete(this.getSubtitleTrackStorageKey());
+      this.state.selectedSubtitleTrackKey = '';
       this.render({ focusSelector: '#chat-input' });
       this.showToast('已清空当前视频的对话');
     }
@@ -3056,15 +3459,16 @@
         return { tone: 'waiting', label: '等待获取字幕' };
       }
       const transcript = buildTranscript(this.state.subtitle, MAX_TRANSCRIPT_CHARS);
+      const language = cleanText(
+        this.state.subtitle.meta.language ||
+          this.state.subtitle.meta.lan ||
+          (this.state.subtitleTracks.find((track) => track.key === this.state.selectedSubtitleTrackKey) ||
+            {}).language,
+      );
+      const label = language ? `已载入${language}字幕` : '已载入字幕';
       if (transcript.truncated) {
-        const label = transcript.totalSegments
-          ? `字幕较长，已收录 ${transcript.includedSegments}/${transcript.totalSegments} 条`
-          : `字幕较长，已收录前 ${transcript.text.length} 字`;
-        return { tone: 'warning', label, transcript };
+        return { tone: 'warning', label: `${label}（内容较长，已截取）`, transcript };
       }
-      const label = transcript.totalSegments
-        ? `已载入 ${transcript.totalSegments} 条字幕`
-        : `已载入字幕文本 · ${transcript.charCount} 字`;
       return { tone: 'ready', label, transcript };
     }
 
@@ -3073,9 +3477,15 @@
       const endpointInput = this.shadowRoot?.getElementById('setting-endpoint');
       const modelInput = this.shadowRoot?.getElementById('setting-model');
       const followUpsInput = this.shadowRoot?.getElementById('setting-followups');
+      const preferredLanguageInput = this.shadowRoot?.getElementById(
+        'setting-preferred-subtitle-language',
+      );
       const apiKey = cleanText(keyInput ? keyInput.value : '');
       const endpoint = normalizeApiEndpoint(endpointInput ? endpointInput.value : '');
       const model = cleanText(modelInput ? modelInput.value : '');
+      const preferredSubtitleLanguage = normalizeSubtitleLanguagePreference(
+        preferredLanguageInput ? preferredLanguageInput.value : 'zh',
+      );
       const followUpsEnabled = followUpsInput ? Boolean(followUpsInput.checked) : true;
       if (!endpoint) {
         this.showToast('请输入有效的 HTTP(S) API Endpoint');
@@ -3092,12 +3502,32 @@
         if (keyInput) keyInput.focus();
         return;
       }
-      this.state.settings = { apiKey, endpoint, model, followUpsEnabled };
+      const previousPreferredLanguage = this.state.settings.preferredSubtitleLanguage || 'zh';
+      this.state.settings = {
+        apiKey,
+        endpoint,
+        model,
+        preferredSubtitleLanguage,
+        followUpsEnabled,
+      };
       storageSetJson(STORAGE_KEYS.settings, this.state.settings);
       this.state.settingsOpen = false;
       this.state.lastError = '';
       this.render({ focusSelector: '#chat-input' });
       this.showToast(`已保存：${getApiServiceLabel(endpoint)} / ${model}`);
+      if (
+        preferredSubtitleLanguage !== previousPreferredLanguage &&
+        this.state.panelOpen &&
+        this.state.messages.length === 0
+      ) {
+        storageDelete(this.getSubtitleTrackStorageKey());
+        this.state.selectedSubtitleTrackKey = '';
+        this.loadSubtitleFromBilibili({
+          force: true,
+          trackKey: '',
+          useStoredPreference: false,
+        });
+      }
     }
 
     async sendMessage(inputText) {
@@ -3138,6 +3568,13 @@
         followUpsEnabled,
       });
 
+      if (this.state.messages.length === 0) {
+        const selectedTrack = this.state.subtitleTracks.find(
+          (track) => track.key === this.state.selectedSubtitleTrackKey,
+        );
+        if (selectedTrack) this.saveStoredSubtitleTrack(selectedTrack);
+      }
+      this.state.subtitleMenuOpen = false;
       this.state.draft = '';
       this.state.lastError = '';
       this.state.pending = true;
@@ -3187,8 +3624,32 @@
 
     onShadowClick(event) {
       const target = event.target && event.target.closest ? event.target.closest('[data-action], [data-prompt], [data-seek]') : null;
-      if (!target) return;
+      if (!target) {
+        if (this.state.subtitleMenuOpen) {
+          this.state.subtitleMenuOpen = false;
+          this.render({ focusSelector: '.empty-subtitle-trigger' });
+        }
+        return;
+      }
+      if (this.state.subtitleMenuOpen && !target.closest('.empty-subtitle-control')) {
+        this.state.subtitleMenuOpen = false;
+      }
       const action = target.getAttribute('data-action');
+      if (action === 'toggle-subtitle-menu') {
+        if (this.state.subtitleLoading || this.state.messages.length > 0) return;
+        this.state.subtitleMenuOpen = !this.state.subtitleMenuOpen;
+        this.render({
+          focusSelector: this.state.subtitleMenuOpen
+            ? '.empty-subtitle-option.is-selected'
+            : '.empty-subtitle-trigger',
+        });
+        return;
+      }
+      if (action === 'select-subtitle-track') {
+        this.state.subtitleMenuOpen = false;
+        this.switchSubtitleTrack(target.getAttribute('data-track-index'));
+        return;
+      }
       if (action === 'close') {
         this.closePanel();
         return;
@@ -3295,6 +3756,30 @@
 
     onShadowKeydown(event) {
       const target = event.target;
+      if (
+        this.state.subtitleMenuOpen &&
+        ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)
+      ) {
+        const options = [...(this.shadowRoot?.querySelectorAll('.empty-subtitle-option') || [])];
+        if (options.length) {
+          event.preventDefault();
+          const active = this.shadowRoot?.activeElement;
+          const currentIndex = Math.max(0, options.indexOf(active));
+          let nextIndex = currentIndex;
+          if (event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % options.length;
+          if (event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + options.length) % options.length;
+          if (event.key === 'Home') nextIndex = 0;
+          if (event.key === 'End') nextIndex = options.length - 1;
+          options[nextIndex].focus({ preventScroll: true });
+          return;
+        }
+      }
+      if (event.key === 'Escape' && this.state.subtitleMenuOpen) {
+        event.preventDefault();
+        this.state.subtitleMenuOpen = false;
+        this.render({ focusSelector: '.empty-subtitle-trigger' });
+        return;
+      }
       if (!target || target.id !== 'chat-input') return;
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -3410,6 +3895,42 @@
       `;
     }
 
+    renderSubtitleTrackPicker(displayLanguage) {
+      const tracks = this.state.subtitleTracks;
+      const languageText = cleanText(displayLanguage) || '当前字幕';
+      if (!Array.isArray(tracks) || tracks.length <= 1) {
+        return `<span class="empty-subtitle-plain">${escapeHtml(languageText)}</span>`;
+      }
+      let selectedIndex = tracks.findIndex(
+        (track) => track.key === this.state.selectedSubtitleTrackKey,
+      );
+      if (selectedIndex < 0) {
+        const currentLan = cleanText(this.state.subtitle.meta.lan).toLowerCase();
+        selectedIndex = tracks.findIndex(
+          (track) => currentLan && track.lan.toLowerCase() === currentLan,
+        );
+      }
+      if (selectedIndex < 0) selectedIndex = 0;
+      const options = tracks
+        .map(
+          (track, index) =>
+            `<button type="button" class="empty-subtitle-option ${index === selectedIndex ? 'is-selected' : ''}" role="option" aria-selected="${index === selectedIndex}" data-action="select-subtitle-track" data-track-index="${index}">
+              <span class="empty-subtitle-option-label">${escapeHtml(track.label || track.language || track.lan)}</span>
+              ${index === selectedIndex ? '<span class="empty-subtitle-option-check" aria-hidden="true">✓</span>' : ''}
+            </button>`,
+        )
+        .join('');
+      const menuOpen = this.state.subtitleMenuOpen === true;
+      return `
+        <span class="empty-subtitle-control">
+          <button type="button" class="empty-subtitle-trigger" data-action="toggle-subtitle-menu" aria-haspopup="listbox" aria-expanded="${menuOpen}" aria-label="当前字幕：${escapeHtml(languageText)}，点击切换字幕轨" title="切换字幕轨" ${this.state.subtitleLoading ? 'disabled' : ''}>${escapeHtml(languageText)}</button>
+          ${menuOpen
+            ? `<span class="empty-subtitle-menu" role="listbox" aria-label="字幕轨列表">${options}</span>`
+            : ''}
+        </span>
+      `;
+    }
+
     renderEmptyState(isReady) {
       if (!isReady) {
         if (this.state.subtitleLoading) {
@@ -3417,7 +3938,7 @@
             <div class="empty-state">
               <div class="empty-icon">${ICONS.empty}</div>
               <p class="empty-title">正在获取 B 站字幕</p>
-              <p class="empty-desc">会依次读取当前视频、分 P 和字幕列表，再下载中文字幕文件。</p>
+              <p class="empty-desc">会依次读取当前视频、分 P 和字幕轨列表，再下载符合首选语言的字幕文件。</p>
               <div class="waiting-card">
                 <div class="subtitle-loading"><span class="loading-ring"></span><span>正在读取字幕，请稍候…</span></div>
               </div>
@@ -3457,10 +3978,16 @@
           </div>
         `;
       }
+      const language = cleanText(
+        this.state.subtitle.meta.language ||
+          this.state.subtitle.meta.lan ||
+          (this.state.subtitleTracks.find((track) => track.key === this.state.selectedSubtitleTrackKey) ||
+            {}).language,
+      );
       return `
         <div class="empty-state">
           <div class="empty-icon">${ICONS.sparkle}</div>
-          <p class="empty-title">字幕已就绪，可以开始提问</p>
+          <p class="empty-title">${this.renderSubtitleTrackPicker(language)} <span>字幕已就绪，可以开始提问</span></p>
           <p class="empty-desc">回答里的时间戳可以点击，会直接跳转到视频对应位置。</p>
           <div class="prompt-list">
             <button type="button" class="prompt-chip" data-prompt="请用要点总结这个视频，并标出关键时间点。">总结视频</button>
@@ -3526,45 +4053,66 @@
         .map((model) => `<option value="${escapeHtml(model)}"></option>`)
         .join('');
       return `
-        <section class="settings-layer" aria-label="模型接口设置">
+        <section class="settings-layer" aria-label="设置">
           <button type="button" class="settings-back-button" data-action="cancel-settings" aria-label="返回对话" title="返回对话">${ICONS.back}<span>返回</span></button>
-          <h2 class="settings-title">模型接口设置</h2>
-          <p class="settings-desc">默认使用 DeepSeek，也支持 Kimi、GLM 及其他 OpenAI Chat Completions 兼容服务。API Key 只保存在本机，并会发送到你填写的 Endpoint。</p>
+          <h2 class="settings-title">设置</h2>
+          <p class="settings-desc">字幕首选项、模型接口和对话选项均只保存在本机。</p>
           <form id="settings-form" autocomplete="off">
-            <label class="field">
-              <span class="field-label">服务商预设</span>
-              <select id="setting-provider" class="select-input">${providerOptions}</select>
-              <span class="field-note">预设只用于快速填写 Endpoint 和模型，下面两项都可以继续手动修改。</span>
-            </label>
-            <label class="field">
-              <span class="field-label">API Endpoint</span>
-              <input id="setting-endpoint" class="text-input" type="url" spellcheck="false" value="${escapeHtml(this.state.settings.endpoint)}" placeholder="https://example.com/v1/chat/completions">
-              <span class="field-note">填写完整的 Chat Completions URL；只填服务根地址或 /v1、/v4 结尾时会自动补全 /chat/completions。</span>
-            </label>
-            <label class="field">
-              <span class="field-label">API Key</span>
-              <input id="setting-api-key" class="text-input" type="password" autocomplete="new-password" spellcheck="false" value="${escapeHtml(this.state.settings.apiKey)}" placeholder="服务商提供的 API Key">
-              <span class="field-note">Key 会发送到上面的 Endpoint，请只填写可信服务地址。</span>
-            </label>
-            <label class="field">
-              <span class="field-label">模型名称</span>
-              <input id="setting-model" class="text-input" type="text" list="setting-model-options" spellcheck="false" value="${escapeHtml(this.state.settings.model)}" placeholder="${escapeHtml(selectedPreset.model || '服务商提供的模型名称')}">
-              <datalist id="setting-model-options">${modelOptions}</datalist>
-              <span class="field-note">可输入任意模型 ID；预设中的名称仅作填写参考，请以服务商当前文档为准。</span>
-            </label>
-            <label class="toggle-field" for="setting-followups">
-              <input id="setting-followups" type="checkbox" ${this.state.settings.followUpsEnabled !== false ? 'checked' : ''}>
-              <span class="toggle-copy">
-                <strong>每轮回答后提供后续问题</strong>
-                <small>最多显示 3 个可点击问题，默认开启。</small>
-              </span>
-            </label>
-            <div class="settings-context">
-              <div>协议：POST /chat/completions · Bearer 鉴权 · 非流式</div>
-              <div>默认：DeepSeek（api.deepseek.com）</div>
-              <div>字幕上下文：${escapeHtml(coverage)}</div>
-              <div>对话窗口：保留最近约 ${MAX_HISTORY_CHARS} 字的历史消息</div>
-            </div>
+            <section class="settings-group" aria-label="字幕首选项">
+              <div class="settings-group-title"><span class="settings-group-icon settings-group-icon--subtitle">${ICONS.subtitleGroup}</span><span>字幕首选项</span></div>
+              <label class="field">
+                <span class="field-label">首选字幕语言</span>
+                <input id="setting-preferred-subtitle-language" class="text-input" type="text" list="setting-subtitle-language-options" spellcheck="false" value="${escapeHtml(this.state.settings.preferredSubtitleLanguage || 'auto')}" placeholder="auto">
+                <datalist id="setting-subtitle-language-options">
+                  <option value="auto">字幕列表第一项</option>
+                  <option value="zh">中文</option>
+                  <option value="en">English</option>
+                  <option value="ja">日本語</option>
+                  <option value="ko">한국어</option>
+                </datalist>
+                <span class="field-note">默认 auto，选择字幕列表第一项；可填 zh、en、ja、ko 或其他 B 站语言代码。手动选择的字幕轨优先于首选语言，对话开始后需清空对话才能切换。</span>
+              </label>
+            </section>
+            <section class="settings-group" aria-label="模型接口">
+              <div class="settings-group-title"><span class="settings-group-icon settings-group-icon--model">${ICONS.modelGroup}</span><span>模型接口</span></div>
+              <label class="field">
+                <span class="field-label">服务商预设</span>
+                <select id="setting-provider" class="select-input">${providerOptions}</select>
+                <span class="field-note">预设只用于快速填写 Endpoint 和模型，下面两项都可以继续手动修改。</span>
+              </label>
+              <label class="field">
+                <span class="field-label">API Endpoint</span>
+                <input id="setting-endpoint" class="text-input" type="url" spellcheck="false" value="${escapeHtml(this.state.settings.endpoint)}" placeholder="https://example.com/v1/chat/completions">
+                <span class="field-note">填写完整的 Chat Completions URL；只填服务根地址或 /v1、/v4 结尾时会自动补全 /chat/completions。</span>
+              </label>
+              <label class="field">
+                <span class="field-label">API Key</span>
+                <input id="setting-api-key" class="text-input" type="password" autocomplete="new-password" spellcheck="false" value="${escapeHtml(this.state.settings.apiKey)}" placeholder="服务商提供的 API Key">
+                <span class="field-note">Key 只保存在本机，并会发送到上面的 Endpoint；请只填写可信服务地址。</span>
+              </label>
+              <label class="field">
+                <span class="field-label">模型名称</span>
+                <input id="setting-model" class="text-input" type="text" list="setting-model-options" spellcheck="false" value="${escapeHtml(this.state.settings.model)}" placeholder="${escapeHtml(selectedPreset.model || '服务商提供的模型名称')}">
+                <datalist id="setting-model-options">${modelOptions}</datalist>
+                <span class="field-note">可输入任意模型 ID；预设中的名称仅作填写参考，请以服务商当前文档为准。</span>
+              </label>
+            </section>
+            <section class="settings-group" aria-label="对话">
+              <div class="settings-group-title"><span class="settings-group-icon settings-group-icon--chat">${ICONS.chatGroup}</span><span>对话</span></div>
+              <label class="toggle-field" for="setting-followups">
+                <input id="setting-followups" type="checkbox" ${this.state.settings.followUpsEnabled !== false ? 'checked' : ''}>
+                <span class="toggle-copy">
+                  <strong>每轮回答后提供后续问题</strong>
+                  <small>最多显示 3 个可点击问题，默认开启。</small>
+                </span>
+              </label>
+              <div class="settings-context">
+                <div>协议：POST /chat/completions · Bearer 鉴权 · 非流式</div>
+                <div>默认：DeepSeek（api.deepseek.com）</div>
+                <div>字幕上下文：${escapeHtml(coverage)}</div>
+                <div>对话窗口：保留最近约 ${MAX_HISTORY_CHARS} 字的历史消息</div>
+              </div>
+            </section>
             <div class="settings-actions">
               <button type="button" class="secondary-button" data-action="cancel-settings">取消</button>
               <button type="submit" class="primary-button">保存设置</button>
@@ -3646,7 +4194,9 @@
     DeepSeekError,
     OpenAICompatibleClient,
     SubtitleFetchError,
+    buildBilibiliSubtitleTracks,
     extractBilibiliSubtitleSource,
+    extractBilibiliSubtitleTracks,
     extractBilibiliViewPage,
     fetchBilibiliSubtitle,
     buildRequestMessages,
@@ -3662,13 +4212,16 @@
     getApiServiceLabel,
     normalizeApiEndpoint,
     normalizeFollowUpSuggestions,
+    normalizeSubtitleLanguagePreference,
     normalizeSubtitle,
     parseAssistantResponse,
     parseCssColorLuminance,
     parseClockToSeconds,
+    pickBilibiliSubtitleTrack,
     renderInlineMarkdown,
     renderRichText,
     sanitizeMessages,
+    subtitleTrackMatchesLanguage,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

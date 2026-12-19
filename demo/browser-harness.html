@@ -7,10 +7,34 @@
   <link id="__css-map__" rel="stylesheet" href="data:text/css,/*/light.css*/">
   <style>
     * { box-sizing: border-box; }
+    :root {
+      color-scheme: light;
+      --page-bg: #f4f5f7;
+      --page-surface: #fff;
+      --page-text: #18191c;
+      --page-muted: #858b93;
+      --page-subtle: #61666d;
+      --page-border: #e3e5e7;
+      --page-tool-bg: #f1f2f3;
+      --page-description: #61666d;
+      --page-danmaku: #777;
+    }
+    :root[data-preview-theme="dark"] {
+      color-scheme: dark;
+      --page-bg: #0f1011;
+      --page-surface: #17181a;
+      --page-text: #e7e9eb;
+      --page-muted: #a2a7ae;
+      --page-subtle: #c3c7cc;
+      --page-border: #2f3134;
+      --page-tool-bg: #232527;
+      --page-description: #c3c7cc;
+      --page-danmaku: #c3c7cc;
+    }
     body {
       margin: 0;
-      background: #f4f5f7;
-      color: #18191c;
+      background: var(--page-bg);
+      color: var(--page-text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
     }
     .mock-header {
@@ -18,8 +42,8 @@
       display: flex;
       align-items: center;
       padding: 0 32px;
-      background: #fff;
-      border-bottom: 1px solid #e3e5e7;
+      background: var(--page-surface);
+      border-bottom: 1px solid var(--page-border);
       color: #00aeec;
       font-weight: 700;
     }
@@ -39,7 +63,7 @@
     }
     .video-meta {
       margin-bottom: 14px;
-      color: #858b93;
+      color: var(--page-muted);
       font-size: 12px;
     }
     .player-mock {
@@ -57,9 +81,9 @@
       align-items: center;
       justify-content: space-between;
       padding: 0 18px;
-      background: #fff;
+      background: var(--page-surface);
       border-radius: 0 0 8px 8px;
-      border-top: 1px solid #eff0f1;
+      border-top: 1px solid var(--page-border);
     }
     .video-toolbar-left-main {
       display: flex;
@@ -70,7 +94,7 @@
       display: flex;
       align-items: center;
       white-space: nowrap;
-      color: #61666d;
+      color: var(--page-subtle);
       font-size: 13px;
     }
     .mock-tool-icon {
@@ -80,16 +104,16 @@
       place-items: center;
       margin-right: 6px;
       border-radius: 8px;
-      background: #f1f2f3;
-      color: #61666d;
+      background: var(--page-tool-bg);
+      color: var(--page-subtle);
       font-size: 12px;
     }
     .video-description {
       margin-top: 18px;
       padding: 16px;
       border-radius: 8px;
-      background: #fff;
-      color: #61666d;
+      background: var(--page-surface);
+      color: var(--page-description);
       font-size: 13px;
       line-height: 1.8;
     }
@@ -103,7 +127,7 @@
       margin-bottom: 12px;
       padding: 0 12px;
       border-radius: 8px;
-      background: #fff;
+      background: var(--page-surface);
     }
     .mock-avatar {
       width: 42px;
@@ -118,13 +142,13 @@
       font-size: 14px;
       font-weight: 600;
     }
-    .up-note { color: #9499a0; font-size: 12px; }
+    .up-note { color: var(--page-muted); font-size: 12px; }
     .danmaku-box {
       height: 320px;
       border-radius: 8px;
-      background: #fff;
+      background: var(--page-surface);
     }
-    .danmaku-wrap { padding: 14px; color: #777; font-size: 13px; }
+    .danmaku-wrap { padding: 14px; color: var(--page-danmaku); font-size: 13px; }
     #test-output {
       display: none;
     }
@@ -228,15 +252,35 @@
           message: 'OK',
           data: {
             subtitle: {
-              subtitles: [
-                {
-                  lan: 'zh-CN',
-                  lan_doc: '中文',
-                  subtitle_url: isNextVideo
-                    ? '//aisubtitle.hdslb.com/next-subtitle.json'
-                    : '//aisubtitle.hdslb.com/mock-subtitle.json',
-                },
-              ],
+              subtitles: isNextVideo
+                ? [
+                    {
+                      id: 31,
+                      lan: 'zh-CN',
+                      lan_doc: '中文',
+                      subtitle_url: '//aisubtitle.hdslb.com/next-subtitle.json',
+                    },
+                  ]
+                : [
+                    {
+                      id: 12,
+                      lan: 'zh-CN',
+                      lan_doc: '中文（自动生成）',
+                      subtitle_url: '//aisubtitle.hdslb.com/mock-subtitle.json',
+                    },
+                    {
+                      id: 11,
+                      lan: 'en-US',
+                      lan_doc: 'English',
+                      subtitle_url: '//aisubtitle.hdslb.com/en-subtitle.json',
+                    },
+                    {
+                      id: 13,
+                      lan: 'zh-TW',
+                      lan_doc: '中文（繁體）',
+                      subtitle_url: '//aisubtitle.hdslb.com/zh-tw-subtitle.json',
+                    },
+                  ],
             },
           },
         });
@@ -247,6 +291,22 @@
             { from: 0, to: 1.8, content: '欢迎来到测试视频。' },
             { from: 2, to: 6.5, content: '关键点在于先定位字幕，再回到原视频观看。' },
             { from: 65, to: 69, content: '最后，用连续对话追问细节。' },
+          ],
+        });
+      }
+      if (url.includes('aisubtitle.hdslb.com/en-subtitle.json')) {
+        return mockJsonResponse({
+          body: [
+            { from: 0, to: 2, content: 'Welcome to the test video.' },
+            { from: 2, to: 6, content: 'The key point is to locate subtitles first.' },
+          ],
+        });
+      }
+      if (url.includes('aisubtitle.hdslb.com/zh-tw-subtitle.json')) {
+        return mockJsonResponse({
+          body: [
+            { from: 0, to: 2, content: '歡迎來到測試影片。' },
+            { from: 2, to: 6, content: '關鍵在於先定位字幕。' },
           ],
         });
       }
@@ -335,12 +395,38 @@
 
         const autoStatus = await waitFor(() => {
           const current = window.BiliVideoChat.getStatus();
-          return current.subtitleReady && !current.subtitleLoading && current.subtitleSegments === 3 ? current : null;
+          return current.subtitleReady && !current.subtitleLoading && current.subtitleTracks === 3 && current.subtitleLanguage === '中文（自动生成）' && current.subtitleSegments === 3 ? current : null;
         }, 3000);
         check('打开面板后自动获取当前视频字幕', Boolean(autoStatus), JSON.stringify(window.BiliVideoChat.getStatus()));
         const subtitleRequestUrls = window.__requests.map((item) => item.url);
         check('复用 Clipboard 脚本的视频信息与字幕列表接口', subtitleRequestUrls.some((url) => url.includes('/x/web-interface/view?bvid=BV1A3411z7V6')) && subtitleRequestUrls.some((url) => url.includes('/x/player/wbi/v2?bvid=BV1A3411z7V6&cid=399107744')));
         check('字幕 CDN 地址会补全为 HTTPS', subtitleRequestUrls.includes('https://aisubtitle.hdslb.com/mock-subtitle.json'));
+        let subtitleTrigger = root.querySelector('.empty-subtitle-trigger');
+        const subtitleTriggerStyle = getComputedStyle(subtitleTrigger);
+        check('语言入口无箭头、无圆角并使用虚线下划线和紧凑左右留白', subtitleTrigger?.textContent === '中文（自动生成）' && subtitleTriggerStyle.borderBottomStyle === 'dashed' && subtitleTriggerStyle.borderRadius === '0px' && Math.abs(parseFloat(subtitleTriggerStyle.paddingLeft) - 3) < 0.5 && Math.abs(parseFloat(subtitleTriggerStyle.paddingRight) - 3) < 0.5);
+        check('空状态标题前置当前字幕语言并保持原文案', root.querySelector('.empty-title')?.textContent.includes('中文（自动生成）') && root.querySelector('.empty-title')?.textContent.includes('字幕已就绪，可以开始提问') && root.querySelector('.empty-desc')?.textContent === '回答里的时间戳可以点击，会直接跳转到视频对应位置。');
+        check('状态栏显示当前字幕语言而非条目数量', root.querySelector('.context-state.ready')?.textContent.includes('已载入中文（自动生成）字幕'));
+
+        subtitleTrigger.click();
+        const subtitleOptions = [...root.querySelectorAll('.empty-subtitle-option')];
+        const subtitleMenu = root.querySelector('.empty-subtitle-menu');
+        const subtitleMenuStyle = getComputedStyle(subtitleMenu);
+        const subtitleMenuRect = subtitleMenu.getBoundingClientRect();
+        check('语言文字弹出无边框、收窄且带阴影选中态的自定义字幕菜单', subtitleMenu?.getAttribute('role') === 'listbox' && subtitleMenuStyle.borderTopWidth === '0px' && subtitleMenuStyle.boxShadow !== 'none' && subtitleMenuStyle.borderRadius === '10px' && subtitleMenuStyle.minWidth === '140px' && subtitleMenuStyle.maxWidth === '250px' && subtitleMenuRect.width <= 250 && getComputedStyle(subtitleOptions[0]).backgroundColor === 'rgb(233, 247, 253)' && subtitleOptions.length === 3 && subtitleOptions.map((option) => option.querySelector('.empty-subtitle-option-label').textContent).join('|') === '中文（自动生成） · zh-CN|English · en-US|中文（繁體） · zh-TW' && subtitleOptions[0].classList.contains('is-selected') && Boolean(subtitleOptions[0].querySelector('.empty-subtitle-option-check')));
+        subtitleOptions[1].click();
+        const englishStatus = await waitFor(() => {
+          const current = window.BiliVideoChat.getStatus();
+          return current.subtitleReady && !current.subtitleLoading && current.subtitleLanguage === 'English' && current.subtitleSegments === 2 ? current : null;
+        }, 3000);
+        check('切换字幕轨后重新下载对应语言并更新状态', Boolean(englishStatus) && root.querySelector('.context-state.ready')?.textContent.includes('已载入English字幕') && root.querySelector('.empty-title')?.textContent.includes('English') && window.__requests.some((item) => item.url === 'https://aisubtitle.hdslb.com/en-subtitle.json') && JSON.parse(window.__gmStore.get('bili-video-chat.subtitle-track.v1:BV1A3411z7V6:p1') || '{}').lan === 'en-US');
+        subtitleTrigger = root.querySelector('.empty-subtitle-trigger');
+        subtitleTrigger.click();
+        root.querySelector('.empty-subtitle-option[data-track-index="0"]').click();
+        const chineseRestored = await waitFor(() => {
+          const current = window.BiliVideoChat.getStatus();
+          return current.subtitleReady && !current.subtitleLoading && current.subtitleLanguage === '中文（自动生成）' && current.subtitleSegments === 3 ? current : null;
+        }, 3000);
+        check('切回中文字幕轨后同步恢复', Boolean(chineseRestored) && root.querySelector('.empty-subtitle-trigger')?.textContent === '中文（自动生成）');
 
         const bridgeResult = window.BiliVideoChat.setSubtitle({
           body: [
@@ -348,14 +434,31 @@
             { from: 2, to: 6.5, content: '关键点在于先定位字幕，再回到原视频观看。' },
             { from: 65, to: 69, content: '最后，用连续对话追问细节。' },
           ],
-        });
+        }, { language: '中文（自动生成）', lan: 'zh-CN', trackKey: 'zh-CN:12:0' });
         check('字幕桥接兼容 Clipboard 的 content 字段', bridgeResult.ready && bridgeResult.segments === 3, JSON.stringify(bridgeResult));
         const readyStatus = await waitFor(() => {
           const label = root.querySelector('.context-state')?.textContent || '';
-          return label.includes('已载入 3 条字幕') ? label : null;
+          return label.includes('已载入中文（自动生成）字幕') ? label : null;
         });
         check('界面状态更新为已载入字幕', Boolean(readyStatus), readyStatus || '未更新');
         check('空状态出现推荐问题', root.querySelectorAll('.prompt-chip').length === 3);
+
+        root.querySelector('[data-action="settings"]').click();
+        root.querySelector('#setting-preferred-subtitle-language').value = 'en';
+        root.querySelector('.primary-button').click();
+        const preferredEnglish = await waitFor(() => {
+          const current = window.BiliVideoChat.getStatus();
+          return current.preferredSubtitleLanguage === 'en' && current.subtitleLanguage === 'English' && current.subtitleSegments === 2 && !current.subtitleLoading;
+        }, 3000);
+        check('对话开始前修改首选语言会立即切换当前视频字幕轨', Boolean(preferredEnglish) && root.querySelector('.empty-subtitle-trigger')?.textContent === 'English');
+        root.querySelector('[data-action="settings"]').click();
+        root.querySelector('#setting-preferred-subtitle-language').value = 'auto';
+        root.querySelector('.primary-button').click();
+        const preferredAuto = await waitFor(() => {
+          const current = window.BiliVideoChat.getStatus();
+          return current.preferredSubtitleLanguage === 'auto' && current.subtitleLanguage === '中文（自动生成）' && current.subtitleSegments === 3 && !current.subtitleLoading;
+        }, 3000);
+        check('首选语言 auto 会重新选择字幕列表第一项', Boolean(preferredAuto) && root.querySelector('.empty-subtitle-trigger')?.textContent === '中文（自动生成）');
 
         const textarea = root.querySelector('#chat-input');
         textarea.value = '关键点在哪里？';
@@ -371,6 +474,7 @@
         check('模拟 DeepSeek 回答渲染为助手消息', Boolean(assistantRow));
         check('回答中的粗体被安全渲染', Boolean(root.querySelector('.message-row.assistant strong')));
         check('对话包含用户消息', root.querySelector('.message-row.user')?.textContent.includes('关键点在哪里？'));
+        check('对话开始后隐藏语言入口和菜单并保留当前语言状态', root.querySelector('.empty-subtitle-trigger') === null && root.querySelector('.empty-subtitle-menu') === null && window.BiliVideoChat.getStatus().subtitleLanguage === '中文（自动生成）' && root.querySelector('.context-state.ready')?.textContent.includes('已载入中文（自动生成）字幕'));
         const firstFollowUps = [...root.querySelectorAll('.follow-up-chip')];
         check('每轮回答后显示不超过 3 个可点击后续问题', firstFollowUps.length === 3 && firstFollowUps[0].textContent === '这个结论的依据是什么？');
         check('回答正文中不显示 follow-ups 协议标记', !root.querySelector('.message-row.assistant').textContent.includes('follow-ups'));
@@ -407,6 +511,9 @@
         const backRect = backButton.getBoundingClientRect();
         const settingsTitleRect = root.querySelector('.settings-title').getBoundingClientRect();
         check('设置页左上角返回按钮保持 32px 高度不被压缩', backButton.textContent.includes('返回') && backRect.left <= settingsTitleRect.left + 1 && backRect.top < settingsTitleRect.top && Math.abs(backRect.height - 32) < 0.5 && getComputedStyle(backButton).height === '32px', `${backRect.width} × ${backRect.height}`);
+        const settingsGroups = [...root.querySelectorAll('.settings-group')];
+        const groupIconColors = new Set(settingsGroups.map((group) => getComputedStyle(group.querySelector('.settings-group-icon')).color)).size;
+        check('设置项按字幕首选项、模型接口、对话分组，带分类图标和分隔线', settingsGroups.map((group) => group.querySelector('.settings-group-title > span:last-child')?.textContent).join('|') === '字幕首选项|模型接口|对话' && settingsGroups.every((group) => Boolean(group.querySelector('.settings-group-icon svg'))) && groupIconColors === 3 && getComputedStyle(settingsGroups[1]).borderTopWidth === '1px' && getComputedStyle(settingsGroups[2]).borderTopWidth === '1px');
         settingsLayer.scrollTop = settingsLayer.scrollHeight;
         const versionEl = root.querySelector('.settings-version');
         const actionsRect = root.querySelector('.settings-actions').getBoundingClientRect();
@@ -414,7 +521,7 @@
         const layerRect = settingsLayer.getBoundingClientRect();
         const versionStyle = getComputedStyle(versionEl);
         check('设置页版本无边框无底色并位于保存按钮下方', versionEl.textContent === `版本 v${window.BiliVideoChat.getStatus().version}` && versionStyle.borderTopWidth === '0px' && versionStyle.backgroundColor === 'rgba(0, 0, 0, 0)' && versionStyle.color === 'rgb(138, 144, 152)' && actionsRect.bottom <= versionRect.top && versionRect.top - actionsRect.bottom >= 8 && layerRect.bottom - versionRect.bottom >= 8, JSON.stringify({text:versionEl.textContent,border:versionStyle.borderTopWidth,bg:versionStyle.backgroundColor,color:versionStyle.color,actionsBottom:actionsRect.bottom,versionTop:versionRect.top,versionBottom:versionRect.bottom,layerBottom:layerRect.bottom}));
-        check('设置页默认显示 DeepSeek、Endpoint、模型和后续问题开关', settingsInput?.value === 'sk-local-integration-test' && root.querySelector('#setting-provider')?.value === 'deepseek' && root.querySelector('#setting-endpoint')?.value === 'https://api.deepseek.com/chat/completions' && root.querySelector('#setting-model')?.value === 'deepseek-chat' && root.querySelector('#setting-followups')?.checked === true);
+        check('设置页默认显示 DeepSeek、Endpoint、模型、auto 字幕偏好和后续问题开关', settingsInput?.value === 'sk-local-integration-test' && root.querySelector('#setting-provider')?.value === 'deepseek' && root.querySelector('#setting-endpoint')?.value === 'https://api.deepseek.com/chat/completions' && root.querySelector('#setting-model')?.value === 'deepseek-chat' && root.querySelector('#setting-preferred-subtitle-language')?.value === 'auto' && root.querySelector('#setting-followups')?.checked === true);
         root.querySelector('#setting-followups').checked = false;
         root.querySelector('.primary-button').click();
         const disabledFollowUps = await waitFor(() => window.BiliVideoChat.getStatus().followUpsEnabled === false, 1000);
@@ -441,12 +548,16 @@
         check('自定义预设允许填写任意兼容地址和模型', root.querySelector('#setting-endpoint')?.value === '' && root.querySelector('#setting-model')?.value === '');
         root.querySelector('#setting-endpoint').value = 'https://api.example.test/v1';
         root.querySelector('#setting-model').value = 'test-model-x';
+        root.querySelector('#setting-preferred-subtitle-language').value = 'en';
         root.querySelector('.primary-button').click();
         const customSaved = await waitFor(
-          () => window.BiliVideoChat.getStatus().endpoint === 'https://api.example.test/v1/chat/completions' && window.BiliVideoChat.getStatus().model === 'test-model-x',
+          () => {
+            const current = window.BiliVideoChat.getStatus();
+            return current.endpoint === 'https://api.example.test/v1/chat/completions' && current.model === 'test-model-x' && current.preferredSubtitleLanguage === 'en';
+          },
           1500,
         );
-        check('自定义 Endpoint 会补全 /chat/completions 并持久化', Boolean(customSaved) && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).endpoint === 'https://api.example.test/v1/chat/completions');
+        check('自定义 Endpoint 会补全并持久化，开始对话后改首选语言不改变当前字幕轨', Boolean(customSaved) && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).endpoint === 'https://api.example.test/v1/chat/completions' && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).preferredSubtitleLanguage === 'en' && window.BiliVideoChat.getStatus().subtitleLanguage === '中文（自动生成）' && root.querySelector('.empty-subtitle-trigger') === null);
 
         const clickedSuggestion = root.querySelector('.follow-up-chip')?.textContent || '';
         root.querySelector('.follow-up-chip')?.click();
@@ -463,22 +574,27 @@
         const restoreProvider = root.querySelector('#setting-provider');
         restoreProvider.value = 'deepseek';
         restoreProvider.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        root.querySelector('#setting-preferred-subtitle-language').value = 'auto';
         root.querySelector('.primary-button').click();
         const deepSeekRestored = await waitFor(
-          () => window.BiliVideoChat.getStatus().endpoint === 'https://api.deepseek.com/chat/completions' && window.BiliVideoChat.getStatus().model === 'deepseek-chat',
-          1500,
+          () => {
+            const current = window.BiliVideoChat.getStatus();
+            return current.endpoint === 'https://api.deepseek.com/chat/completions' && current.model === 'deepseek-chat' && current.preferredSubtitleLanguage === 'auto' && current.subtitleLanguage === '中文（自动生成）';
+          },
+          3000,
         );
-        check('可随时切回默认 DeepSeek 配置', Boolean(deepSeekRestored));
+        check('可随时切回默认 DeepSeek 配置并把首选语言恢复为 auto', Boolean(deepSeekRestored) && window.BiliVideoChat.getStatus().subtitleLanguage === '中文（自动生成）' && root.querySelector('.empty-subtitle-trigger') === null);
 
         const themeLink = document.getElementById('__css-map__');
         themeLink.setAttribute('href', 'data:text/css,/*/dark.css*/');
+        document.documentElement.dataset.previewTheme = 'dark';
         const darkApplied = await waitFor(
           () => host.dataset.theme === 'dark' && entryWrap.dataset.theme === 'dark',
           2500,
         );
         const darkPanel = root.querySelector('.chat-panel');
         check('B 站切换到深色 CSS 后聊天宿主与入口同步切换', Boolean(darkApplied) && window.BiliVideoChat.getStatus().theme === 'dark');
-        check('深色模式下聊天面板使用深色背景和文字', getComputedStyle(darkPanel).backgroundColor === 'rgb(23, 24, 26)' && getComputedStyle(darkPanel).color === 'rgb(231, 233, 235)');
+        check('深色模式下聊天面板和测试页面都使用深色背景', getComputedStyle(darkPanel).backgroundColor === 'rgb(23, 24, 26)' && getComputedStyle(darkPanel).color === 'rgb(231, 233, 235)' && getComputedStyle(document.body).backgroundColor === 'rgb(15, 16, 17)' && document.documentElement.dataset.previewTheme === 'dark');
         root.querySelector('[data-action="settings"]').click();
         const darkSettingsLayer = root.querySelector('.settings-layer');
         darkSettingsLayer.scrollTop = darkSettingsLayer.scrollHeight;
@@ -486,11 +602,12 @@
         check('深色模式下版本文字清晰且仍无边框背景', darkVersionStyle.color === 'rgb(133, 139, 147)' && darkVersionStyle.borderTopWidth === '0px' && darkVersionStyle.backgroundColor === 'rgba(0, 0, 0, 0)');
         root.querySelector('[data-action="cancel-settings"]').click();
         themeLink.setAttribute('href', 'data:text/css,/*/light.css*/');
+        document.documentElement.dataset.previewTheme = 'light';
         const lightRestored = await waitFor(
           () => host.dataset.theme === 'light' && entryWrap.dataset.theme === 'light' && getComputedStyle(root.querySelector('.chat-panel')).backgroundColor === 'rgb(255, 255, 255)',
           2500,
         );
-        check('B 站切回浅色 CSS 后聊天界面恢复浅色', Boolean(lightRestored) && getComputedStyle(root.querySelector('.chat-panel')).backgroundColor === 'rgb(255, 255, 255)');
+        check('B 站切回浅色 CSS 后聊天界面和测试页面恢复浅色', Boolean(lightRestored) && getComputedStyle(root.querySelector('.chat-panel')).backgroundColor === 'rgb(255, 255, 255)' && getComputedStyle(document.body).backgroundColor === 'rgb(244, 245, 247)');
 
         const closeButton = root.querySelector('[data-action="close"]');
         closeButton.click();
@@ -542,7 +659,7 @@
         check('右侧栏刷新后聊天面板仍在 UP 主信息与弹幕之间并保持播放器高度', Boolean(host.isConnected && !host.hidden && host.parentElement === podInnerNext && host.nextElementSibling === newDanmaku && newDanmaku && newDanmaku.style.display !== 'none' && uploaderRectNext.bottom <= newHostRect.top && newDanmakuRect.top >= newHostRect.bottom && newHostRect.height >= newPlayerRect.height));
         const nextRequestUrls = window.__requests.map((item) => item.url);
         check('自动播放后自动请求新分 P 的字幕', nextRequestUrls.some((url) => url.includes('/x/web-interface/view?bvid=BV1NextDemo01')) && nextRequestUrls.some((url) => url.includes('/x/player/wbi/v2?bvid=BV1NextDemo01&cid=702')) && nextRequestUrls.includes('https://aisubtitle.hdslb.com/next-subtitle.json'));
-        check('自动播放后清空旧对话并显示新字幕状态', root.querySelectorAll('.message-row').length === 0 && root.querySelectorAll('.prompt-chip').length === 3 && root.querySelector('.context-state')?.textContent.includes('已载入 2 条字幕'));
+        check('自动播放后清空旧对话并在空状态显示新视频字幕', root.querySelectorAll('.message-row').length === 0 && root.querySelectorAll('.prompt-chip').length === 3 && root.querySelector('.context-state')?.textContent.includes('已载入中文字幕') && root.querySelector('.empty-title')?.textContent.includes('中文') && root.querySelector('.empty-title')?.textContent.includes('字幕已就绪，可以开始提问'));
 
         const nextTextarea = root.querySelector('#chat-input');
         nextTextarea.value = '下一个视频讲了什么？';
@@ -568,6 +685,7 @@
 
       if (window.__PREVIEW_THEME__ === 'dark') {
         document.getElementById('__css-map__').setAttribute('href', 'data:text/css,/*/dark.css*/');
+        document.documentElement.dataset.previewTheme = 'dark';
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
 

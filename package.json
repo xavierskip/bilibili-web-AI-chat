@@ -1,6 +1,6 @@
 {
   "name": "bilibili-web-ai-chat",
-  "version": "0.8.5",
+  "version": "0.9.6",
   "private": true,
   "license": "MIT",
   "description": "B站视频 AI 对话油猴脚本：围绕字幕兼容 DeepSeek、Kimi、GLM 等 OpenAI Chat Completions 接口",

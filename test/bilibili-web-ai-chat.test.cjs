@@ -43,8 +43,25 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(source.includes('HYDRATION_SETTLE_MS'));
   assert.ok(source.includes("header.querySelector('.bili-header__menu, .bili-header--mini, .bili-header--fixed')"));
   assert.ok(source.includes('<span>发问</span>'));
+  assert.ok(source.includes('class="empty-subtitle-control"'));
+  assert.ok(source.includes('border-bottom: 1px dashed'));
+  assert.ok(source.includes('class="empty-subtitle-trigger"'));
+  assert.ok(source.includes('class="empty-subtitle-menu"'));
+  assert.ok(source.includes('data-action="toggle-subtitle-menu"'));
+  assert.ok(source.includes('data-action="select-subtitle-track"'));
+  assert.ok(source.includes('@keyframes subtitle-menu-in'));
+  assert.ok(!source.includes('empty-subtitle-chevron'));
+  assert.ok(!source.includes('⌄'));
+  assert.ok(source.includes('字幕已就绪，可以开始提问'));
+  assert.ok(source.includes('回答里的时间戳可以点击，会直接跳转到视频对应位置。'));
   assert.ok(source.includes('class="settings-version"'));
   assert.ok(source.includes('class="settings-back-button"'));
+  assert.ok(source.includes('settings-group-icon--subtitle'));
+  assert.ok(source.includes('settings-group-icon--model'));
+  assert.ok(source.includes('settings-group-icon--chat'));
+  assert.ok(source.includes('subtitleGroup: `<svg'));
+  assert.ok(source.includes('modelGroup: `<svg'));
+  assert.ok(source.includes('chatGroup: `<svg'));
   assert.ok(source.includes('flex: 0 0 32px'));
   assert.ok(source.includes('min-height: 32px'));
   assert.ok(source.includes('>版本 v${escapeHtml(APP_VERSION)}</div>'));
@@ -553,19 +570,64 @@ test('复用 Clipboard 脚本接口时按分 P 取 cid、优先中文字幕并�
   };
 
   const source = core.extractBilibiliSubtitleSource(viewPayload, playerPayload, 2);
-  assert.deepEqual(plain(source), {
-    bvid: 'BV1A3411z7V6',
-    title: '示例视频',
-    cid: 202,
-    part: 2,
-    pageTitle: '第二 P',
-    urls: [
-      'https://aisubtitle.hdslb.com/zh-v1.json',
-      'https://subtitle.bilibili.com/zh-v2.json',
+  assert.equal(source.bvid, 'BV1A3411z7V6');
+  assert.equal(source.cid, 202);
+  assert.equal(source.part, 2);
+  assert.deepEqual(plain(source.urls), [
+    'https://aisubtitle.hdslb.com/zh-v1.json',
+    'https://subtitle.bilibili.com/zh-v2.json',
+  ]);
+  assert.equal(source.lan, 'zh-CN');
+  assert.equal(source.language, '中文（自动生成）');
+  assert.equal(source.track.key, 'zh-CN:noid:1');
+  assert.deepEqual(
+    plain(source.tracks.map((track) => ({ lan: track.lan, language: track.language, label: track.label }))),
+    [
+      { lan: 'en-US', language: 'English', label: 'English · en-US' },
+      { lan: 'zh-CN', language: '中文（自动生成）', label: '中文（自动生成） · zh-CN' },
     ],
-    lan: 'zh-CN',
-    language: '中文（自动生成）',
-  });
+  );
+});
+
+test('多字幕轨会全部保留，并按首选语言或用户指定轨道选择', () => {
+  const viewPayload = {
+    code: 0,
+    data: {
+      bvid: 'BV1A3411z7V6',
+      title: '多语言字幕',
+      pages: [{ cid: 101, part: '第一 P' }],
+    },
+  };
+  const playerPayload = {
+    code: 0,
+    data: {
+      subtitle: {
+        subtitles: [
+          { id: 1, lan: 'en-US', lan_doc: 'English', subtitle_url: '//cdn.example/en.json' },
+          { id: 2, lan: 'zh-CN', lan_doc: '中文（自动生成）', subtitle_url: '//cdn.example/zh-cn.json' },
+          { id: 3, lan: 'zh-TW', lan_doc: '中文（繁體）', subtitle_url: '//cdn.example/zh-tw.json' },
+          { id: 4, lan: 'ja-JP', lan_doc: '日本語', subtitle_url: '//cdn.example/ja.json' },
+        ],
+      },
+    },
+  };
+
+  const extracted = core.extractBilibiliSubtitleTracks(viewPayload, playerPayload, 1);
+  assert.equal(extracted.tracks.length, 4);
+  assert.equal(core.normalizeSubtitleLanguagePreference('中文'), 'zh');
+  assert.equal(core.normalizeSubtitleLanguagePreference('auto'), 'auto');
+  assert.equal(core.normalizeSubtitleLanguagePreference(''), 'auto');
+
+  const defaultTrack = core.pickBilibiliSubtitleTrack(extracted.tracks, 'zh');
+  assert.equal(defaultTrack.lan, 'zh-CN');
+  assert.equal(core.pickBilibiliSubtitleTrack(extracted.tracks, 'en').lan, 'en-US');
+  assert.equal(core.pickBilibiliSubtitleTrack(extracted.tracks, 'ja').lan, 'ja-JP');
+  assert.equal(core.pickBilibiliSubtitleTrack(extracted.tracks, 'auto').lan, 'en-US');
+  const manuallySelected = extracted.tracks.find((track) => track.lan === 'zh-TW');
+  assert.equal(
+    core.pickBilibiliSubtitleTrack(extracted.tracks, 'en', manuallySelected.key).lan,
+    'zh-TW',
+  );
 });
 
 test('自动字幕下载会按 Clipboard 的方法调用两个 B 站接口，并在主地址失败时使用 v2', async () => {
@@ -634,7 +696,10 @@ test('自动字幕下载会按 Clipboard 的方法调用两个 B 站接口，并
     cid: 202,
     lan: 'zh-CN',
     language: '中文',
+    trackKey: 'zh-CN:noid:0',
   });
+  assert.equal(result.tracks.length, 1);
+  assert.equal(result.selectedTrack.lan, 'zh-CN');
   assert.equal(result.title, '示例视频');
   assert.equal(result.pageTitle, '第二 P');
 });
