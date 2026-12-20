@@ -163,8 +163,9 @@
     <section class="left-container">
       <h1 class="video-title special-text-indent" data-title="合成测试视频：字幕定位">合成测试视频：字幕定位</h1>
       <div class="video-meta">1.2 万播放 · 42 弹幕 · 2026-12-17</div>
-      <div id="bilibili-player">
+      <div id="bilibili-player" class="bpx-player-container" data-screen="normal">
         <div class="player-mock">视频播放器占位（测试环境和真实 B 站布局相同）</div>
+        <button type="button" class="bpx-player-ctrl-wide" hidden>宽屏</button>
       </div>
       <video hidden muted preload="metadata"></video>
       <div id="arc_toolbar_report" class="video-toolbar-container">
@@ -217,6 +218,10 @@
         window.__seeked = seconds;
       },
     };
+    document.querySelector('.bpx-player-ctrl-wide').addEventListener('click', () => {
+      const player = document.getElementById('bilibili-player');
+      player.dataset.screen = player.dataset.screen === 'wide' ? 'normal' : 'wide';
+    });
 
     const mockJsonResponse = (data, status = 200) => ({
       status,
@@ -521,6 +526,10 @@
         const layerRect = settingsLayer.getBoundingClientRect();
         const versionStyle = getComputedStyle(versionEl);
         check('设置页版本无边框无底色并位于保存按钮下方', versionEl.textContent === `版本 v${window.BiliVideoChat.getStatus().version}` && versionStyle.borderTopWidth === '0px' && versionStyle.backgroundColor === 'rgba(0, 0, 0, 0)' && versionStyle.color === 'rgb(138, 144, 152)' && actionsRect.bottom <= versionRect.top && versionRect.top - actionsRect.bottom >= 8 && layerRect.bottom - versionRect.bottom >= 8, JSON.stringify({text:versionEl.textContent,border:versionStyle.borderTopWidth,bg:versionStyle.backgroundColor,color:versionStyle.color,actionsBottom:actionsRect.bottom,versionTop:versionRect.top,versionBottom:versionRect.bottom,layerBottom:layerRect.bottom}));
+        const feedbackLink = root.querySelector('.settings-feedback-link');
+        const feedbackRect = feedbackLink.getBoundingClientRect();
+        const feedbackStyle = getComputedStyle(feedbackLink);
+        check('版本旁提供同样低调的 GitHub Issues 反馈链接', feedbackLink.textContent === '反馈' && feedbackLink.href === 'https://github.com/xavierskip/bilibili-web-AI-chat/issues' && feedbackLink.target === '_blank' && feedbackLink.rel === 'noopener noreferrer' && feedbackStyle.color === versionStyle.color && feedbackStyle.backgroundColor === 'rgba(0, 0, 0, 0)' && feedbackStyle.borderTopWidth === '0px' && Math.abs((feedbackRect.top + feedbackRect.height / 2) - (versionRect.top + versionRect.height / 2)) < 1 && feedbackRect.left > versionRect.right);
         check('设置页默认显示 DeepSeek、Endpoint、迁移后模型、auto 字幕偏好和后续问题开关', settingsInput?.value === 'sk-local-integration-test' && root.querySelector('#setting-provider')?.value === 'deepseek' && root.querySelector('#setting-endpoint')?.value === 'https://api.deepseek.com/chat/completions' && root.querySelector('#setting-model')?.value === 'deepseek-flash' && root.querySelector('#setting-preferred-subtitle-language')?.value === 'auto' && root.querySelector('#setting-followups')?.checked === true);
         const modelInput = root.querySelector('#setting-model');
         check('模型输入通过原生 datalist 显示预设候选', modelInput?.getAttribute('list') === 'setting-model-options' && [...root.querySelectorAll('#setting-model-options option')].map((option) => option.value).join('|') === 'deepseek-flash|deepseek-v4-pro');
@@ -610,7 +619,8 @@
         const darkSettingsLayer = root.querySelector('.settings-layer');
         darkSettingsLayer.scrollTop = darkSettingsLayer.scrollHeight;
         const darkVersionStyle = getComputedStyle(root.querySelector('.settings-version'));
-        check('深色模式下版本文字清晰且仍无边框背景', darkVersionStyle.color === 'rgb(133, 139, 147)' && darkVersionStyle.borderTopWidth === '0px' && darkVersionStyle.backgroundColor === 'rgba(0, 0, 0, 0)');
+        const darkFeedbackStyle = getComputedStyle(root.querySelector('.settings-feedback-link'));
+        check('深色模式下版本与反馈文字保持低调且清晰', darkVersionStyle.color === 'rgb(133, 139, 147)' && darkVersionStyle.borderTopWidth === '0px' && darkVersionStyle.backgroundColor === 'rgba(0, 0, 0, 0)' && darkFeedbackStyle.color === 'rgb(133, 139, 147)' && darkFeedbackStyle.backgroundColor === 'rgba(0, 0, 0, 0)');
         root.querySelector('[data-action="cancel-settings"]').click();
         themeLink.setAttribute('href', 'data:text/css,/*/light.css*/');
         document.documentElement.dataset.previewTheme = 'light';
@@ -690,6 +700,22 @@
         );
         const storedNextConversation = nextConversationEntry ? JSON.parse(nextConversationEntry[1]) : null;
         check('新视频对话写入独立的 BV/分 P 存储', storedNextConversation?.messages?.length === 2);
+
+        const playerContainer = document.getElementById('bilibili-player');
+        playerContainer.setAttribute('data-screen', 'wide');
+        const wideEntered = await waitFor(() => {
+          const current = window.BiliVideoChat.getStatus();
+          return !current.panelOpen && host.hidden && !newEntryWrap.hidden && current.messages === 2 ? current : null;
+        }, 1500);
+        check('进入宽屏模式自动关闭面板并保留会话，发问入口保持可见', Boolean(wideEntered) && !window.BiliVideoChat.getStatus().panelOpen && host.hidden && !newEntryWrap.hidden);
+        newEntry.click();
+        check('宽屏模式下点击发问会先切回普通模式再打开对话', playerContainer.dataset.screen === 'normal' && window.BiliVideoChat.getStatus().panelOpen && !host.hidden && root.querySelectorAll('.message-row.assistant').length === 1);
+        window.BiliVideoChat.close();
+        playerContainer.setAttribute('data-screen', 'normal');
+        const wideExited = await waitFor(() => !newEntryWrap.hidden && !window.BiliVideoChat.getStatus().panelOpen, 1500);
+        check('退出宽屏模式后入口未发生变化且对话保持关闭', Boolean(wideExited) && !newEntryWrap.hidden && !window.BiliVideoChat.getStatus().panelOpen && window.BiliVideoChat.getStatus().messages === 2);
+        newEntry.click();
+        check('普通模式下可重新打开并恢复原会话', window.BiliVideoChat.getStatus().panelOpen && root.querySelectorAll('.message-row.assistant').length === 1 && root.querySelector('.message-row.user')?.textContent.includes('下一个视频讲了什么？'));
       } catch (error) {
         checks.push({ name: '测试运行异常', passed: false, detail: error && error.stack ? error.stack : String(error) });
       }

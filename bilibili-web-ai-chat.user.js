@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.10.1
+// @version      0.10.5
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @match        https://www.bilibili.com/video/*
@@ -21,7 +21,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.10.1';
+  const APP_VERSION = '0.10.5';
   const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
   const DEFAULT_MODEL = 'deepseek-flash';
   const LEGACY_DEEPSEEK_MODEL_MAP = {
@@ -2095,12 +2095,36 @@
       outline: 2px solid #00aeec;
       outline-offset: 1px;
     }
-    .settings-version {
+    .settings-footer {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
       margin: 0 0 2px;
       color: #8a9098;
       font: 500 11px/16px ui-monospace, SFMono-Regular, Consolas, monospace;
-      text-align: center;
       white-space: nowrap;
+    }
+    .settings-version { color: inherit; }
+    .settings-footer-separator {
+      color: inherit;
+      opacity: .62;
+    }
+    .settings-feedback-link {
+      color: inherit;
+      text-decoration: none;
+      cursor: pointer;
+      transition: color .15s ease;
+    }
+    .settings-feedback-link:hover {
+      color: #008acd;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .settings-feedback-link:focus-visible {
+      outline: 2px solid #00aeec;
+      outline-offset: 2px;
+      border-radius: 2px;
     }
     .settings-desc {
       margin: 0 0 15px;
@@ -2523,8 +2547,11 @@
       color: #f0f1f3;
       background: #26282c;
     }
-    :host([data-theme="dark"]) .settings-version {
+    :host([data-theme="dark"]) .settings-footer {
       color: #858b93;
+    }
+    :host([data-theme="dark"]) .settings-feedback-link:hover {
+      color: #58cdf4;
     }
     :host([data-theme="dark"]) .settings-desc {
       color: #989ea6;
@@ -2653,6 +2680,15 @@
 
   function isVideoPage() {
     return /^\/video\/BV[0-9A-Za-z]+/i.test(location.pathname);
+  }
+
+  function isWideScreenMode() {
+    const player = document.querySelector('.bpx-player-container');
+    return Boolean(
+      player &&
+        (player.getAttribute('data-screen') === 'wide' ||
+          player.classList.contains('bpx-state-entered-widescreen')),
+    );
   }
 
   function getPageInfo() {
@@ -2863,6 +2899,7 @@
         pageKey: getPageInfo().key,
         panelOpen: false,
         settingsOpen: false,
+        wideScreenMode: isWideScreenMode(),
         settings: loadSettings(),
         subtitle: { ready: false, segments: [], text: '', meta: {}, receivedAt: 0 },
         subtitleTracks: [],
@@ -2886,6 +2923,8 @@
       this.headObserver = null;
       this.themeObserver = null;
       this.observedThemeElements = new WeakSet();
+      this.playerStateObserver = null;
+      this.observedPlayerElements = new WeakSet();
       this.layoutObserver = null;
       this.observedLayoutElements = new WeakSet();
       this.mediaQuery = null;
@@ -2922,6 +2961,7 @@
       });
       this.themeObserver = new MutationObserver(() => this.scheduleSync());
       this.observeThemeTargets();
+      this.playerStateObserver = new MutationObserver(() => this.syncWideScreenMode());
       this.headObserver = new MutationObserver(() => this.scheduleSync());
       this.headObserver.observe(document.head || document.documentElement, {
         subtree: true,
@@ -2955,6 +2995,7 @@
       if (this.observer) this.observer.disconnect();
       if (this.headObserver) this.headObserver.disconnect();
       if (this.themeObserver) this.themeObserver.disconnect();
+      if (this.playerStateObserver) this.playerStateObserver.disconnect();
       if (this.layoutObserver) this.layoutObserver.disconnect();
       if (this.syncTimer) window.clearInterval(this.syncTimer);
       if (this.toastTimer) window.clearTimeout(this.toastTimer);
@@ -2990,7 +3031,9 @@
         return;
       }
       this.observeThemeTargets();
+      this.observePlayerState();
       this.syncTheme();
+      this.syncWideScreenMode();
       this.ensurePageKey();
       if (!this.isHydrationReady()) return;
       this.ensureEntryButton();
@@ -3219,8 +3262,42 @@
       this.observeLayout(player);
     }
 
+    observePlayerState() {
+      const player = document.querySelector('.bpx-player-container');
+      if (!this.playerStateObserver || !player || this.observedPlayerElements.has(player)) return;
+      this.observedPlayerElements.add(player);
+      this.playerStateObserver.observe(player, {
+        attributes: true,
+        attributeFilter: ['data-screen', 'class'],
+      });
+    }
+
+    syncWideScreenMode() {
+      const wide = isWideScreenMode();
+      if (wide === this.state.wideScreenMode) return;
+      this.state.wideScreenMode = wide;
+      if (wide && this.state.panelOpen) {
+        this.closePanel();
+        return;
+      }
+      this.updateEntryState();
+    }
+
+    exitWideScreenMode() {
+      if (!isWideScreenMode()) {
+        this.state.wideScreenMode = false;
+        return true;
+      }
+      const wideControl = document.querySelector('.bpx-player-ctrl-wide');
+      if (!wideControl) return false;
+      wideControl.click();
+      this.state.wideScreenMode = false;
+      return true;
+    }
+
     openPanel() {
       if (!isVideoPage()) return;
+      if (isWideScreenMode() && !this.exitWideScreenMode()) return;
       this.ensurePageKey();
       this.state.panelOpen = true;
       if (!this.state.settings.apiKey) this.state.settingsOpen = true;
@@ -4143,7 +4220,11 @@
               <button type="button" class="secondary-button" data-action="cancel-settings">取消</button>
               <button type="submit" class="primary-button">保存设置</button>
             </div>
-            <div class="settings-version" title="当前油猴脚本版本">版本 v${escapeHtml(APP_VERSION)}</div>
+            <div class="settings-footer">
+              <div class="settings-version" title="当前油猴脚本版本">版本 v${escapeHtml(APP_VERSION)}</div>
+              <span class="settings-footer-separator" aria-hidden="true">·</span>
+              <a class="settings-feedback-link" href="https://github.com/xavierskip/bilibili-web-AI-chat/issues" target="_blank" rel="noopener noreferrer" title="前往 GitHub Issues 反馈问题">反馈</a>
+            </div>
           </form>
         </section>
       `;
