@@ -4,7 +4,7 @@
 // @version      0.11.2
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
-// @icon         https://www.google.com/s2/favicons?sz=64&domain=bilibili.com
+// @icon         https://static.hdslb.com/mobile/img/512.png
 // @match        https://www.bilibili.com/video/*
 // @run-at       document-idle
 // @grant        GM_getValue
