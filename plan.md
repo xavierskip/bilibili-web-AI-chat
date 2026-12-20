@@ -48,5 +48,3 @@
 - 上述结果仅来自公开文档，尚未使用真实 Key 发起计费请求；DeepSeek 旧配置 `deepseek-chat` / `deepseek-reasoner` 已自动迁移。
 - 后续至少需要分别验证：Bearer 鉴权、Chat Completions 响应、非流式超时、后续问题标记、错误码映射、模型对当前账号是否开放，以及官方 Endpoint 是否仍保持不变。
 - Kimi 和智谱 GLM 在完成真实 Key 测试前，应继续标记为“官方文档预设，未实测”，不要宣传为已兼容。
-
-# 后续计划与功能
