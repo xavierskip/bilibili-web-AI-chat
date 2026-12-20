@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.10.5
+// @version      0.11.2
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @match        https://www.bilibili.com/video/*
@@ -21,7 +21,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.10.5';
+  const APP_VERSION = '0.11.2';
   const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
   const DEFAULT_MODEL = 'deepseek-flash';
   const LEGACY_DEEPSEEK_MODEL_MAP = {
@@ -2906,6 +2906,7 @@
         selectedSubtitleTrackKey: '',
         subtitleMenuOpen: false,
         subtitleRequestId: 0,
+        responseScrollAnchor: null,
         subtitleLoading: false,
         subtitleError: '',
         theme: detectPageTheme(),
@@ -3110,6 +3111,7 @@
       this.state.subtitleTracks = [];
       this.state.selectedSubtitleTrackKey = '';
       this.state.subtitleMenuOpen = false;
+      this.state.responseScrollAnchor = null;
       this.state.subtitleRequestId += 1;
       this.state.subtitleLoading = false;
       this.state.subtitleError = '';
@@ -3118,7 +3120,7 @@
       this.state.settingsOpen = false;
       this.state.pending = false;
       this.syncPanelPlacement();
-      this.render();
+      this.render({ scrollMode: 'bottom' });
       if (this.state.panelOpen) this.loadSubtitleFromBilibili();
     }
 
@@ -3303,8 +3305,22 @@
       if (!this.state.settings.apiKey) this.state.settingsOpen = true;
       this.ensureEntryButton();
       this.syncPanelPlacement();
-      this.render({ focusSelector: this.state.settingsOpen ? '#setting-api-key' : '#chat-input' });
+      this.render({
+        scrollMode: 'bottom',
+        focusSelector: this.state.settingsOpen ? '#setting-api-key' : '#chat-input',
+      });
+      this.ensurePanelInViewport();
       this.loadSubtitleFromBilibili();
+    }
+
+    ensurePanelInViewport(options = {}) {
+      if (!this.host || this.host.hidden || !this.state.panelOpen) return false;
+      if (Math.abs(this.pageWindow.scrollY) <= 2) return false;
+      this.pageWindow.scrollTo({
+        top: 0,
+        behavior: options.behavior || 'smooth',
+      });
+      return true;
     }
 
     closePanel() {
@@ -3534,10 +3550,11 @@
       this.state.draft = '';
       this.state.lastError = '';
       this.state.subtitleMenuOpen = false;
+      this.state.responseScrollAnchor = null;
       storageDelete(this.getConversationStorageKey());
       storageDelete(this.getSubtitleTrackStorageKey());
       this.state.selectedSubtitleTrackKey = '';
-      this.render({ focusSelector: '#chat-input' });
+      this.render({ scrollMode: 'bottom', focusSelector: '#chat-input' });
       this.showToast('已清空当前视频的对话');
     }
 
@@ -3677,7 +3694,14 @@
         );
         if (selectedTrack) this.saveStoredSubtitleTrack(selectedTrack);
       }
+      const scrollTopBeforeSend =
+        this.shadowRoot?.querySelector('.message-scroller')?.scrollTop || 0;
+      const userMessageIndex = this.state.messages.length;
       this.state.subtitleMenuOpen = false;
+      this.state.responseScrollAnchor = {
+        messageIndex: userMessageIndex,
+        offset: 12,
+      };
       this.state.draft = '';
       this.state.lastError = '';
       this.state.pending = true;
@@ -3687,7 +3711,11 @@
         maxHistoryChars: MAX_HISTORY_CHARS,
       });
       const controller = this.state.controller;
-      this.render();
+      this.render({
+        scrollMode: 'anchor',
+        anchorMessageIndex: userMessageIndex,
+        anchorOffset: 12,
+      });
 
       const client = new OpenAICompatibleClient({
         apiKey: this.state.settings.apiKey,
@@ -3695,6 +3723,7 @@
         endpoint: this.state.settings.endpoint,
       });
 
+      let failedBeforeAnswer = false;
       try {
         const rawAnswer = await client.chat(requestMessages, { signal: controller.signal });
         if (this.state.pageKey !== pageKey || this.state.controller !== controller) return;
@@ -3711,6 +3740,8 @@
         if (this.state.messages.length && this.state.messages[this.state.messages.length - 1].role === 'user') {
           this.state.messages.pop();
         }
+        failedBeforeAnswer = true;
+        this.state.responseScrollAnchor = null;
         this.state.draft = content;
         if (!error || error.name !== 'AbortError') {
           this.state.lastError =
@@ -3720,7 +3751,22 @@
         if (this.state.pageKey === pageKey && this.state.controller === controller) {
           this.state.pending = false;
           this.state.controller = null;
-          if (this.state.panelOpen) this.render({ focusSelector: '#chat-input' });
+          const anchor = this.state.responseScrollAnchor;
+          this.state.responseScrollAnchor = null;
+          if (this.state.panelOpen) {
+            const renderOptions = { focusSelector: '#chat-input' };
+            if (failedBeforeAnswer) {
+              renderOptions.scrollMode = 'absolute';
+              renderOptions.scrollTop = scrollTopBeforeSend;
+            } else if (anchor) {
+              renderOptions.scrollMode = 'anchor';
+              renderOptions.anchorMessageIndex = anchor.messageIndex;
+              renderOptions.anchorOffset = anchor.offset;
+            } else {
+              renderOptions.scrollMode = 'preserve';
+            }
+            this.render(renderOptions);
+          }
         }
       }
     }
@@ -3915,15 +3961,13 @@
 
     render(options = {}) {
       if (!this.shadowRoot) return;
-      const scrollTop = this.shadowRoot.querySelector('.message-scroller')?.scrollTop || 0;
+      const previousScroller = this.shadowRoot.querySelector('.message-scroller');
+      const previousScrollTop = previousScroller ? previousScroller.scrollTop : 0;
+      const hadPreviousScroller = Boolean(previousScroller);
       this.shadowRoot.innerHTML = `<style>${CHAT_STYLE}</style>${this.buildPanelHtml()}`;
       const scroller = this.shadowRoot.querySelector('.message-scroller');
-      if (scroller) {
-        const shouldStickToBottom =
-          this.state.pending ||
-          this.state.messages.length <= 1 ||
-          scrollTop + scroller.clientHeight >= scroller.scrollHeight - 80;
-        scroller.scrollTop = shouldStickToBottom ? scroller.scrollHeight : scrollTop;
+      if (scroller && this.state.panelOpen && this.host && !this.host.hidden) {
+        this.applyScrollMode(scroller, options, previousScrollTop, hadPreviousScroller);
       }
 
       const focusSelector = options.focusSelector;
@@ -3938,6 +3982,41 @@
           }
         });
       }
+    }
+
+    applyScrollMode(scroller, options, previousScrollTop, hadPreviousScroller) {
+      const mode = options.scrollMode || (hadPreviousScroller ? 'preserve' : 'bottom');
+      if (mode === 'anchor') {
+        const messageIndex = Number(options.anchorMessageIndex);
+        const anchor = Number.isFinite(messageIndex)
+          ? scroller.querySelector(`[data-message-index="${messageIndex}"]`)
+          : null;
+        if (anchor) {
+          const scrollerRect = scroller.getBoundingClientRect();
+          const anchorTop =
+            anchor.getBoundingClientRect().top - scrollerRect.top + scroller.scrollTop;
+          scroller.scrollTop = Math.max(
+            0,
+            anchorTop - (Number.isFinite(options.anchorOffset) ? options.anchorOffset : 12),
+          );
+          return;
+        }
+      }
+      if (mode === 'preserve' && hadPreviousScroller) {
+        scroller.scrollTop = Math.min(
+          previousScrollTop,
+          Math.max(0, scroller.scrollHeight - scroller.clientHeight),
+        );
+        return;
+      }
+      if (mode === 'absolute') {
+        scroller.scrollTop = Math.min(
+          Math.max(0, Number(options.scrollTop) || 0),
+          Math.max(0, scroller.scrollHeight - scroller.clientHeight),
+        );
+        return;
+      }
+      scroller.scrollTop = scroller.scrollHeight;
     }
 
     buildPanelHtml() {
@@ -4104,7 +4183,7 @@
     renderMessage(message, index = 0) {
       if (message.role === 'user') {
         return `
-          <div class="message-row user">
+          <div class="message-row user" data-message-index="${index}">
             <div class="message-bubble">${escapeHtml(message.content).replace(/\n/g, '<br>')}</div>
           </div>
         `;
@@ -4129,7 +4208,7 @@
           </div>`
         : '';
       return `
-        <div class="assistant-turn">
+        <div class="assistant-turn" data-message-index="${index}">
           <div class="message-row assistant">
             <div class="assistant-avatar">${ICONS.sparkle}</div>
             <div class="message-bubble">${renderRichText(message.content)}</div>

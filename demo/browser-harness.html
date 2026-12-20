@@ -589,6 +589,11 @@
         const customRequest = window.__requests.find((item) => item.url === 'https://api.example.test/v1/chat/completions');
         const customRequestBody = customRequest ? JSON.parse(customRequest.options.body) : null;
         check('后续提问实际发往自定义 Endpoint 并使用自定义模型', Boolean(customRequest) && customRequestBody?.model === 'test-model-x' && customRequest.options.headers.Authorization === 'Bearer sk-local-integration-test');
+        const anchoredScroller = root.querySelector('.message-scroller');
+        const lastUserRow = [...root.querySelectorAll('.message-row.user')].at(-1);
+        const questionTopInScroller = lastUserRow.getBoundingClientRect().top - anchoredScroller.getBoundingClientRect().top;
+        const anchoredRemaining = anchoredScroller.scrollHeight - anchoredScroller.scrollTop - anchoredScroller.clientHeight;
+        check('回答到达后用户问题保留在视口上沿且不强制滚到回答末尾', questionTopInScroller >= -2 && questionTopInScroller <= 40 && anchoredRemaining > 12, JSON.stringify({questionTopInScroller,anchoredRemaining}));
 
         root.querySelector('[data-action="settings"]').click();
         const restoreProvider = root.querySelector('#setting-provider');
@@ -604,6 +609,26 @@
           3000,
         );
         check('可随时切回默认 DeepSeek 配置并把首选语言恢复为 auto', Boolean(deepSeekRestored) && window.BiliVideoChat.getStatus().subtitleLanguage === '中文（自动生成）' && root.querySelector('.empty-subtitle-trigger') === null);
+
+        let scrollScroller = root.querySelector('.message-scroller');
+        scrollScroller.scrollTop = 0;
+        root.querySelector('[data-action="close"]').click();
+        document.querySelector('.bili-video-chat-entry').click();
+        let reopenedScroller = root.querySelector('.message-scroller');
+        const reopenedRemaining = reopenedScroller.scrollHeight - reopenedScroller.scrollTop - reopenedScroller.clientHeight;
+        check('每次重新打开对话都会滚动到最末端', reopenedRemaining <= 2, String(reopenedRemaining));
+
+        const app = window.__BILI_VIDEO_CHAT_APP__;
+        const realPageWindow = app.pageWindow;
+        window.BiliVideoChat.close();
+        window.__lastScrollCall = null;
+        app.pageWindow = {
+          scrollY: 300,
+          scrollTo(options) { window.__lastScrollCall = options; },
+        };
+        window.BiliVideoChat.open();
+        check('打开对话时会平滑滚动回页面最顶端', window.__lastScrollCall?.top === 0 && window.__lastScrollCall?.behavior === 'smooth', JSON.stringify(window.__lastScrollCall));
+        app.pageWindow = realPageWindow;
 
         const themeLink = document.getElementById('__css-map__');
         themeLink.setAttribute('href', 'data:text/css,/*/dark.css*/');

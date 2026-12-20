@@ -50,6 +50,13 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(source.includes('data-action="toggle-subtitle-menu"'));
   assert.ok(source.includes('data-action="select-subtitle-track"'));
   assert.ok(source.includes('@keyframes subtitle-menu-in'));
+  assert.ok(!source.includes('setting-smart-scroll'));
+  assert.ok(!source.includes('smartScrollEnabled'));
+  assert.ok(source.includes('ensurePanelInViewport('));
+  assert.ok(source.includes("scrollMode: 'bottom'"));
+  assert.ok(source.includes('applyScrollMode('));
+  assert.ok(source.includes('responseScrollAnchor'));
+  assert.ok(source.includes('data-message-index='));
   assert.ok(source.includes("const HOST_ISOLATED_EVENTS = ['keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'change']"));
   assert.ok(source.includes('this.hostEventGuard = (event) => event.stopPropagation()'));
   assert.ok(source.includes('list="setting-model-options"'));
