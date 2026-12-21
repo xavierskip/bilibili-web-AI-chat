@@ -106,6 +106,33 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(!clipboardSource.includes('__BILI_SUBTITLE_FOR_CHAT__'));
 });
 
+test('API Key 与机器输入字段使用正确的自动填充语义', () => {
+  assert.ok(
+    source.includes(
+      '<input id="setting-api-key" class="text-input" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" value="${escapeHtml(this.state.settings.apiKey)}" placeholder="服务商提供的 API Key">',
+    ),
+  );
+  assert.ok(!source.includes('autocomplete="one-time-code"'));
+  assert.ok(!source.includes('autocomplete="new-password"'));
+
+  for (const id of [
+    'setting-endpoint',
+    'setting-model',
+    'setting-preferred-subtitle-language',
+  ]) {
+    const tag = source.match(new RegExp(`<input id="${id}"[^>]*>`))?.[0] || '';
+    assert.ok(tag.includes('autocapitalize="none"'), `${id} 应关闭自动大写`);
+    assert.ok(tag.includes('autocorrect="off"'), `${id} 应关闭自动更正`);
+    assert.ok(tag.includes('spellcheck="false"'), `${id} 应保留拼写检查关闭状态`);
+  }
+
+  for (const id of ['chat-input', 'setting-provider', 'setting-followups']) {
+    const tag = source.match(new RegExp(`<[^>]*id="${id}"[^>]*>`))?.[0] || '';
+    assert.ok(!tag.includes('autocapitalize='), `${id} 不应关闭自动大写`);
+    assert.ok(!tag.includes('autocorrect='), `${id} 不应关闭自动更正`);
+  }
+});
+
 test('B 站字幕 body 数组会被规范化为带秒数的时间轴', () => {
   const subtitle = core.normalizeSubtitle({
     body: [

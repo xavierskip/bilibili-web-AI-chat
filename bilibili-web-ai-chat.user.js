@@ -4245,7 +4245,7 @@
               <div class="settings-group-title"><span class="settings-group-icon settings-group-icon--subtitle">${ICONS.subtitleGroup}</span><span>字幕首选项</span></div>
               <label class="field">
                 <span class="field-label">首选字幕语言</span>
-                <input id="setting-preferred-subtitle-language" class="text-input" type="text" list="setting-subtitle-language-options" spellcheck="false" value="${escapeHtml(this.state.settings.preferredSubtitleLanguage || 'auto')}" placeholder="auto">
+                <input id="setting-preferred-subtitle-language" class="text-input" type="text" list="setting-subtitle-language-options" autocapitalize="none" autocorrect="off" spellcheck="false" value="${escapeHtml(this.state.settings.preferredSubtitleLanguage || 'auto')}" placeholder="auto">
                 <datalist id="setting-subtitle-language-options">
                   <option value="auto">字幕列表第一项</option>
                   <option value="zh">中文</option>
@@ -4265,17 +4265,17 @@
               </label>
               <label class="field">
                 <span class="field-label">API Endpoint</span>
-                <input id="setting-endpoint" class="text-input" type="url" spellcheck="false" value="${escapeHtml(this.state.settings.endpoint)}" placeholder="https://example.com/v1/chat/completions">
+                <input id="setting-endpoint" class="text-input" type="url" autocapitalize="none" autocorrect="off" spellcheck="false" value="${escapeHtml(this.state.settings.endpoint)}" placeholder="https://example.com/v1/chat/completions">
                 <span class="field-note">填写完整的 Chat Completions URL；只填服务根地址或 /v1、/v4 结尾时会自动补全 /chat/completions。</span>
               </label>
               <label class="field">
                 <span class="field-label">API Key</span>
-                <input id="setting-api-key" class="text-input" type="password" autocomplete="new-password" spellcheck="false" value="${escapeHtml(this.state.settings.apiKey)}" placeholder="服务商提供的 API Key">
+                <input id="setting-api-key" class="text-input" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" value="${escapeHtml(this.state.settings.apiKey)}" placeholder="服务商提供的 API Key">
                 <span class="field-note">Key 只保存在本机，并会发送到上面的 Endpoint；请只填写可信服务地址。</span>
               </label>
               <label class="field">
                 <span class="field-label">模型名称</span>
-                <input id="setting-model" class="text-input" type="text" list="setting-model-options" spellcheck="false" value="${escapeHtml(this.state.settings.model)}" placeholder="${escapeHtml(selectedPreset.model || '服务商提供的模型名称')}">
+                <input id="setting-model" class="text-input" type="text" list="setting-model-options" autocapitalize="none" autocorrect="off" spellcheck="false" value="${escapeHtml(this.state.settings.model)}" placeholder="${escapeHtml(selectedPreset.model || '服务商提供的模型名称')}">
                 <datalist id="setting-model-options">${modelOptions}</datalist>
                 <span class="field-note">可输入任意模型 ID；预设中的名称仅作填写参考，请以服务商当前文档为准。</span>
               </label>
