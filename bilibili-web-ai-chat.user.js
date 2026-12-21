@@ -2229,7 +2229,7 @@
       height: 16px;
       flex: 0 0 auto;
       margin: 1px 0 0;
-      accent-color: #00aeec;
+      accent-color: #f65087;
       cursor: pointer;
     }
     .toggle-copy {
