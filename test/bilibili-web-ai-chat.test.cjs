@@ -8,6 +8,9 @@ const vm = require('node:vm');
 
 const sourcePath = path.resolve(process.cwd(), 'bilibili-web-ai-chat.user.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
+const packageJson = JSON.parse(
+  fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'),
+);
 const clipboardSource = fs.readFileSync(
   path.resolve(process.cwd(), 'Bili-Subtitle-Clipboard.user.js'),
   'utf8',
@@ -25,6 +28,15 @@ const core = sandbox.module.exports;
 function plain(value) {
   return JSON.parse(JSON.stringify(value));
 }
+
+test('软件版本号在 package.json、油猴元数据与运行时保持一致', () => {
+  const version = packageJson.version;
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  const escapedVersion = version.replace(/\./g, '\\.');
+  assert.match(source, new RegExp(`^// @version\\s+${escapedVersion}$`, 'm'));
+  assert.ok(source.includes(`const APP_VERSION = '${version}';`));
+  assert.equal(core.APP_VERSION, version);
+});
 
 test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.match(source, /@name\s+B站视频 AI 对话/);
@@ -102,7 +114,24 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(!source.includes("shareWrap.insertAdjacentElement('afterend', this.entryWrap)"));
   assert.ok(!source.includes('danmaku.parentElement.insertBefore'));
   assert.ok(source.includes("document.querySelector('.video-pod-above-modules__inner')"));
-  assert.ok(source.includes("window.BiliVideoChat.setSubtitle"));
+  assert.ok(!source.includes('data-action="retry-subtitle"'));
+  assert.ok(!source.includes('retry-button'));
+  assert.ok(!source.includes('重新获取字幕'));
+  assert.ok(source.includes("definePageGlobal('BiliVideoChat'"));
+  assert.ok(source.includes("addEventListener('bili-video-chat:subtitle'"));
+  assert.ok(source.includes('__BILI_SUBTITLE_FOR_CHAT__'));
+  assert.ok(source.includes("definePageGlobal('__BILI_VIDEO_CHAT_APP__'"));
+  assert.ok(source.includes('setSubtitle: (input, meta) => app.setSubtitle(input, meta)'));
+  assert.ok(source.includes('getStatus: () => app.getStatus()'));
+  assert.ok(
+    source.includes('当前没有可用字幕。请确认已登录 B 站，且当前视频拥有字幕。'),
+  );
+  assert.ok(
+    source.includes('需要登录 B 站，同时当前视频拥有字幕。'),
+  );
+  assert.ok(
+    source.includes('将自动读取当前视频的字幕，请先确认已登录 B 站且视频带有字幕。'),
+  );
   assert.ok(!source.includes("danmaku.style.setProperty('display'"));
   assert.ok(!clipboardSource.includes('BiliVideoChat'));
   assert.ok(!clipboardSource.includes('__BILI_SUBTITLE_FOR_CHAT__'));

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.11.2
+// @version      0.11.3
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @icon         https://static.hdslb.com/mobile/img/512.png
@@ -22,7 +22,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.11.2';
+  const APP_VERSION = '0.11.3';
   const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
   const DEFAULT_MODEL = 'deepseek-flash';
   const LEGACY_DEEPSEEK_MODEL_MAP = {
@@ -1057,7 +1057,7 @@
         : [];
     if (!list.length) {
       throw new SubtitleFetchError(
-        '这个视频当前没有可用字幕（也可能需要先登录 B 站，或视频本身没有字幕）。',
+        '当前没有可用字幕。请确认已登录 B 站，且当前视频拥有字幕。',
         'NO_SUBTITLE',
       );
     }
@@ -1877,53 +1877,12 @@
       color: #73490b;
       font-weight: 650;
     }
-    .waiting-card code {
-      display: block;
-      margin-top: 6px;
-      padding: 6px 7px;
-      overflow-wrap: anywhere;
-      border-radius: 5px;
-      background: rgba(151, 96, 18, .08);
-      color: #6e4a15;
-      font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
-      white-space: normal;
-    }
     .waiting-card.is-error {
       border-color: #f3c7c3;
       background: #fff7f6;
       color: #8e3229;
     }
     .waiting-card.is-error strong { color: #7a251e; }
-    .waiting-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-top: 9px;
-    }
-    .retry-button {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      height: 29px;
-      padding: 0 10px;
-      border: 1px solid #9bdcf4;
-      border-radius: 7px;
-      background: #f5fcff;
-      color: #008acd;
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: color .15s ease, background-color .15s ease, border-color .15s ease;
-    }
-    .retry-button:hover {
-      border-color: #00aeec;
-      background: #00aeec;
-      color: #fff;
-    }
-    .retry-button:focus-visible {
-      outline: 2px solid #00aeec;
-      outline-offset: 1px;
-    }
     .subtitle-loading {
       display: flex;
       align-items: center;
@@ -2465,10 +2424,6 @@
     :host([data-theme="dark"]) .waiting-card strong {
       color: #f0cb89;
     }
-    :host([data-theme="dark"]) .waiting-card code {
-      background: rgba(229, 181, 96, .09);
-      color: #dfbd84;
-    }
     :host([data-theme="dark"]) .waiting-card.is-error {
       border-color: #5b3431;
       background: #2a1c1b;
@@ -2476,16 +2431,6 @@
     }
     :host([data-theme="dark"]) .waiting-card.is-error strong {
       color: #ffb8b1;
-    }
-    :host([data-theme="dark"]) .retry-button {
-      border-color: #2d6077;
-      background: #152d38;
-      color: #62cff4;
-    }
-    :host([data-theme="dark"]) .retry-button:hover {
-      border-color: #00aeec;
-      background: #00aeec;
-      color: #fff;
     }
     :host([data-theme="dark"]) .prompt-chip {
       border-color: #35383c;
@@ -3370,10 +3315,15 @@
           '没有识别到字幕内容。请传入 B 站字幕 body 数组、带时间戳的 segments、SRT/VTT 文本或普通文本。',
         );
       }
+      return this.applySubtitle(normalized, meta);
+    }
+
+    applySubtitle(subtitle, meta = {}) {
+      if (isVideoPage()) this.ensurePageKey();
       this.state.subtitle = {
         ready: true,
-        segments: normalized.segments,
-        text: normalized.text,
+        segments: subtitle.segments,
+        text: subtitle.text,
         meta: meta && typeof meta === 'object' ? { ...meta } : {},
         receivedAt: Date.now(),
       };
@@ -3389,8 +3339,8 @@
       this.showToast(language ? `已载入${language}字幕` : '已载入字幕');
       return {
         ready: true,
-        segments: normalized.segments.length,
-        chars: normalized.text.length,
+        segments: subtitle.segments.length,
+        chars: subtitle.text.length,
       };
     }
 
@@ -3440,7 +3390,7 @@
         if (options.persistTrack && result.selectedTrack) {
           this.saveStoredSubtitleTrack(result.selectedTrack, pageKey);
         }
-        this.setSubtitle(result.subtitle, result.meta);
+        this.applySubtitle(result.subtitle, result.meta);
       } catch (error) {
         if (this.state.pageKey !== pageKey || this.state.subtitleRequestId !== requestId) return;
         const message = error && error.message ? error.message : '获取 B 站字幕失败，请稍后重试。';
@@ -3666,7 +3616,7 @@
         return;
       }
       if (!this.state.subtitle.ready) {
-        this.showToast('还没有收到字幕，暂时无法基于视频回答');
+        this.showToast('没有可用字幕，暂时无法回答。请确认已登录 B 站且视频带有字幕');
         return;
       }
       if (
@@ -3822,11 +3772,6 @@
       }
       if (action === 'clear') {
         this.clearConversation();
-        return;
-      }
-      if (action === 'retry-subtitle') {
-        this.state.subtitleError = '';
-        this.loadSubtitleFromBilibili();
         return;
       }
       if (action === 'send') {
@@ -4139,14 +4084,10 @@
             <div class="empty-state">
               <div class="empty-icon">${ICONS.empty}</div>
               <p class="empty-title">暂时没有拿到字幕</p>
-              <p class="empty-desc">可以重试自动获取，也可以继续由现有字幕脚本调用下面的桥接方法。</p>
+              <p class="empty-desc">需要登录 B 站，同时当前视频拥有字幕。</p>
               <div class="waiting-card is-error">
                 <strong>获取失败</strong>
                 <span>${escapeHtml(this.state.subtitleError)}</span>
-                <div class="waiting-actions">
-                  <button type="button" class="retry-button" data-action="retry-subtitle">重新获取字幕</button>
-                </div>
-                <code>window.BiliVideoChat.setSubtitle(字幕数据)</code>
               </div>
             </div>
           `;
@@ -4155,14 +4096,9 @@
           <div class="empty-state">
             <div class="empty-icon">${ICONS.empty}</div>
             <p class="empty-title">准备获取字幕</p>
-            <p class="empty-desc">自动获取没有启动时，可以手动重试，或由现有字幕脚本把数据交给聊天框。</p>
+            <p class="empty-desc">将自动读取当前视频的字幕，请先确认已登录 B 站且视频带有字幕。</p>
             <div class="waiting-card">
-              <strong>字幕来源</strong>
-              支持自动获取 B 站字幕，也兼容手动桥接的 body 数组、时间轴 JSON、SRT/VTT 或纯文本。
-              <div class="waiting-actions">
-                <button type="button" class="retry-button" data-action="retry-subtitle">获取字幕</button>
-              </div>
-              <code>window.BiliVideoChat.setSubtitle(字幕数据)</code>
+              <div class="subtitle-loading"><span class="loading-ring"></span><span>正在准备读取字幕…</span></div>
             </div>
           </div>
         `;

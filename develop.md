@@ -24,7 +24,7 @@ develop.md                          本文，面向开发者与 AI Agent
 
 1. **纯函数层**：字幕规范化、上下文构建、历史窗口、Endpoint 解析、后续问题协议、Markdown 安全渲染、模型请求等。
 2. **浏览器集成层**：按钮和面板挂载、主题与宽屏监听、自动播放切换、页面滚动、持久化和 UI 事件。
-3. **页面兼容层**：`BiliVideoChat` 全局接口、Subtitle bridge、页面变量和自定义事件。
+3. **调试与兼容层**：`BiliVideoChat` 全局接口、Subtitle bridge、页面暂存变量和自定义事件。普通使用只走自动获取，不要求用户操作这些入口。
 
 用户界面位于 Shadow DOM。这样 B 站 CSS 不会污染工具，工具的样式也不会反向影响页面。宿主节点及其外框样式仍是原生文档流中的新增元素，不复制或替换 B 站节点。
 
@@ -142,9 +142,9 @@ UI 设计经历了几次调整：
 
 轨道偏好保存在 `bili-video-chat.subtitle-track.v1:<BV号>:p<分P>`。
 
-### 可接收的字幕格式与手动桥接
+### 字幕格式解析与调试桥接
 
-`normalizeSubtitle` 支持：
+`normalizeSubtitle` 负责把 B 站返回的字幕数据整理为带时间戳的 segments，目前覆盖：
 
 - B 站 `{ body: [{ from, to, content/body }] }`
 - 数组直接传入
@@ -154,13 +154,15 @@ UI 设计经历了几次调整：
 - 纯文本
 - 以上 JSON 字符串
 
-手动桥接三种入口：
+普通使用流程只读取当前视频的 B 站字幕接口。未登录 B 站或视频没有字幕时，面板只提示检查登录状态、字幕可用性并刷新页面，不提供重试按钮。
 
-- `BiliVideoChat.setSubtitle(subtitle, meta)`
-- 预先写入 `__BILI_SUBTITLE_FOR_CHAT__`
-- 派发 `bili-video-chat:subtitle` 自定义事件
+调试与兼容入口保留三种方式：
 
-这些是兼容接口，不随公开项目重命名。
+- `BiliVideoChat.setSubtitle(subtitle, meta)`，以及 `open`、`close`、`toggle`、`clearSubtitle`、`getStatus`。
+- 预先写入 `__BILI_SUBTITLE_FOR_CHAT__`。
+- 派发 `bili-video-chat:subtitle` 自定义事件。
+
+这些入口用于调试、自动化验证和兼容旧字幕工具，不应出现在普通用户界面或 README 操作说明中。`__BILI_VIDEO_CHAT_APP__` 以不可枚举属性暴露应用实例，便于重载时销毁旧实例和深入调试。由于它们位于页面上下文，同页脚本可以访问；不要通过桥接传入并发送敏感内容。
 
 ## 模型接口
 
@@ -303,7 +305,7 @@ bili-video-chat.subtitle-track.v1:<BV号>:p<分P>
 原因：
 
 - 改名这些键会让已有用户的 API 配置、对话或字幕选择丢失。
-- 字幕事件 `bili-video-chat:subtitle` 和 DOM 内部类名已经被脚本或外部桥接依赖。
+- DOM 内部类名可能被样式或测试依赖。
 - 只统一公开的文件、包名、GitHub 元数据，不重命名兼容标识。
 
 会话 JSON 结构：

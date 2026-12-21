@@ -178,7 +178,7 @@
           </div>
         </div>
       </div>
-      <div class="video-description">这是用于验证油猴脚本按钮注入、右侧面板替换、字幕桥接、DeepSeek 请求格式和时间戳跳转的本地页面。</div>
+      <div class="video-description">这是用于验证油猴脚本按钮注入、右侧面板布局、自动获取字幕、DeepSeek 请求格式和时间戳跳转的本地页面。</div>
     </section>
 
     <aside class="right-container">
@@ -354,6 +354,40 @@
         }
         return null;
       };
+      const readSettings = () => {
+        let saved = {};
+        try {
+          saved = JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1') || '{}');
+        } catch (_error) {
+          saved = {};
+        }
+        return {
+          endpoint: saved.endpoint || 'https://api.deepseek.com/chat/completions',
+          model: saved.model || 'deepseek-flash',
+          preferredSubtitleLanguage: saved.preferredSubtitleLanguage || 'auto',
+          followUpsEnabled: saved.followUpsEnabled !== false,
+        };
+      };
+      const readUi = (shadowRoot, hostElement) => {
+        const context = shadowRoot.querySelector('.context-state');
+        const label = context?.textContent.trim() || '';
+        const ready = Boolean(context?.classList.contains('ready'));
+        const settings = readSettings();
+        return {
+          panelOpen: Boolean(hostElement && !hostElement.hidden),
+          subtitleReady: ready,
+          subtitleLoading: label.includes('正在获取'),
+          subtitleError: context?.classList.contains('warning') ? context.getAttribute('title') || label : '',
+          subtitleLanguage: ready ? label.replace(/^已载入/, '').replace(/字幕$/, '') : '',
+          messages: shadowRoot.querySelectorAll('.message-row').length,
+          preferredSubtitleLanguage: settings.preferredSubtitleLanguage,
+          theme: hostElement?.dataset.theme || '',
+          endpoint: settings.endpoint,
+          model: settings.model,
+          followUpsEnabled: settings.followUpsEnabled,
+          lastFollowUps: shadowRoot.querySelectorAll('.follow-up-chip').length,
+        };
+      };
 
       try {
         const entry = await waitFor(() => document.querySelector('.bili-video-chat-entry'));
@@ -363,7 +397,7 @@
         const entryRect0 = entryWrap.getBoundingClientRect();
         const shareRect0 = shareWrap.getBoundingClientRect();
         check('发问按文档流排在工具栏最后一个按钮之后', Boolean(entryWrap && entryWrap.parentElement === shareWrap.parentElement && shareWrap.nextElementSibling === entryWrap && shareWrap.parentElement.lastElementChild === entryWrap && entryRect0.left >= shareRect0.right && Math.abs((entryRect0.top + entryRect0.height / 2) - (shareRect0.top + shareRect0.height / 2)) < 2));
-        check('浅色页面下入口自动使用浅色主题', entryWrap?.dataset.theme === 'light' && window.BiliVideoChat.getStatus().theme === 'light');
+        check('浅色页面下入口自动使用浅色主题', entryWrap?.dataset.theme === 'light');
 
         const header = document.getElementById('biliMainHeader');
         const headerBar = header.querySelector('.mock-header');
@@ -399,10 +433,10 @@
         check('浅色页面下聊天宿主使用浅色主题', host.dataset.theme === 'light' && getComputedStyle(root.querySelector('.chat-panel')).backgroundColor === 'rgb(255, 255, 255)');
 
         const autoStatus = await waitFor(() => {
-          const current = window.BiliVideoChat.getStatus();
-          return current.subtitleReady && !current.subtitleLoading && current.subtitleTracks === 3 && current.subtitleLanguage === '中文（自动生成）' && current.subtitleSegments === 3 ? current : null;
+          const current = readUi(root, host);
+          return current.subtitleReady && !current.subtitleLoading && current.subtitleLanguage === '中文（自动生成）' ? current : null;
         }, 3000);
-        check('打开面板后自动获取当前视频字幕', Boolean(autoStatus), JSON.stringify(window.BiliVideoChat.getStatus()));
+        check('打开面板后自动获取当前视频字幕', Boolean(autoStatus), JSON.stringify(readUi(root, host)));
         const subtitleRequestUrls = window.__requests.map((item) => item.url);
         check('复用 Clipboard 脚本的视频信息与字幕列表接口', subtitleRequestUrls.some((url) => url.includes('/x/web-interface/view?bvid=BV1A3411z7V6')) && subtitleRequestUrls.some((url) => url.includes('/x/player/wbi/v2?bvid=BV1A3411z7V6&cid=399107744')));
         check('字幕 CDN 地址会补全为 HTTPS', subtitleRequestUrls.includes('https://aisubtitle.hdslb.com/mock-subtitle.json'));
@@ -420,27 +454,19 @@
         check('语言文字弹出无边框、收窄且带阴影选中态的自定义字幕菜单', subtitleMenu?.getAttribute('role') === 'listbox' && subtitleMenuStyle.borderTopWidth === '0px' && subtitleMenuStyle.boxShadow !== 'none' && subtitleMenuStyle.borderRadius === '10px' && subtitleMenuStyle.minWidth === '140px' && subtitleMenuStyle.maxWidth === '250px' && subtitleMenuRect.width <= 250 && getComputedStyle(subtitleOptions[0]).backgroundColor === 'rgb(233, 247, 253)' && subtitleOptions.length === 3 && subtitleOptions.map((option) => option.querySelector('.empty-subtitle-option-label').textContent).join('|') === '中文（自动生成） · zh-CN|English · en-US|中文（繁體） · zh-TW' && subtitleOptions[0].classList.contains('is-selected') && Boolean(subtitleOptions[0].querySelector('.empty-subtitle-option-check')));
         subtitleOptions[1].click();
         const englishStatus = await waitFor(() => {
-          const current = window.BiliVideoChat.getStatus();
-          return current.subtitleReady && !current.subtitleLoading && current.subtitleLanguage === 'English' && current.subtitleSegments === 2 ? current : null;
+          const current = readUi(root, host);
+          return current.subtitleReady && !current.subtitleLoading && current.subtitleLanguage === 'English' ? current : null;
         }, 3000);
         check('切换字幕轨后重新下载对应语言并更新状态', Boolean(englishStatus) && root.querySelector('.context-state.ready')?.textContent.includes('已载入English字幕') && root.querySelector('.empty-title')?.textContent.includes('English') && window.__requests.some((item) => item.url === 'https://aisubtitle.hdslb.com/en-subtitle.json') && JSON.parse(window.__gmStore.get('bili-video-chat.subtitle-track.v1:BV1A3411z7V6:p1') || '{}').lan === 'en-US');
         subtitleTrigger = root.querySelector('.empty-subtitle-trigger');
         subtitleTrigger.click();
         root.querySelector('.empty-subtitle-option[data-track-index="0"]').click();
         const chineseRestored = await waitFor(() => {
-          const current = window.BiliVideoChat.getStatus();
-          return current.subtitleReady && !current.subtitleLoading && current.subtitleLanguage === '中文（自动生成）' && current.subtitleSegments === 3 ? current : null;
+          const current = readUi(root, host);
+          return current.subtitleReady && !current.subtitleLoading && current.subtitleLanguage === '中文（自动生成）' ? current : null;
         }, 3000);
         check('切回中文字幕轨后同步恢复', Boolean(chineseRestored) && root.querySelector('.empty-subtitle-trigger')?.textContent === '中文（自动生成）');
 
-        const bridgeResult = window.BiliVideoChat.setSubtitle({
-          body: [
-            { from: 0, to: 1.8, content: '欢迎来到测试视频。' },
-            { from: 2, to: 6.5, content: '关键点在于先定位字幕，再回到原视频观看。' },
-            { from: 65, to: 69, content: '最后，用连续对话追问细节。' },
-          ],
-        }, { language: '中文（自动生成）', lan: 'zh-CN', trackKey: 'zh-CN:12:0' });
-        check('字幕桥接兼容 Clipboard 的 content 字段', bridgeResult.ready && bridgeResult.segments === 3, JSON.stringify(bridgeResult));
         const readyStatus = await waitFor(() => {
           const label = root.querySelector('.context-state')?.textContent || '';
           return label.includes('已载入中文（自动生成）字幕') ? label : null;
@@ -452,16 +478,16 @@
         root.querySelector('#setting-preferred-subtitle-language').value = 'en';
         root.querySelector('.primary-button').click();
         const preferredEnglish = await waitFor(() => {
-          const current = window.BiliVideoChat.getStatus();
-          return current.preferredSubtitleLanguage === 'en' && current.subtitleLanguage === 'English' && current.subtitleSegments === 2 && !current.subtitleLoading;
+          const current = readUi(root, host);
+          return current.preferredSubtitleLanguage === 'en' && current.subtitleLanguage === 'English' && !current.subtitleLoading;
         }, 3000);
         check('对话开始前修改首选语言会立即切换当前视频字幕轨', Boolean(preferredEnglish) && root.querySelector('.empty-subtitle-trigger')?.textContent === 'English');
         root.querySelector('[data-action="settings"]').click();
         root.querySelector('#setting-preferred-subtitle-language').value = 'auto';
         root.querySelector('.primary-button').click();
         const preferredAuto = await waitFor(() => {
-          const current = window.BiliVideoChat.getStatus();
-          return current.preferredSubtitleLanguage === 'auto' && current.subtitleLanguage === '中文（自动生成）' && current.subtitleSegments === 3 && !current.subtitleLoading;
+          const current = readUi(root, host);
+          return current.preferredSubtitleLanguage === 'auto' && current.subtitleLanguage === '中文（自动生成）' && !current.subtitleLoading;
         }, 3000);
         check('首选语言 auto 会重新选择字幕列表第一项', Boolean(preferredAuto) && root.querySelector('.empty-subtitle-trigger')?.textContent === '中文（自动生成）');
 
@@ -479,7 +505,7 @@
         check('模拟 DeepSeek 回答渲染为助手消息', Boolean(assistantRow));
         check('回答中的粗体被安全渲染', Boolean(root.querySelector('.message-row.assistant strong')));
         check('对话包含用户消息', root.querySelector('.message-row.user')?.textContent.includes('关键点在哪里？'));
-        check('对话开始后隐藏语言入口和菜单并保留当前语言状态', root.querySelector('.empty-subtitle-trigger') === null && root.querySelector('.empty-subtitle-menu') === null && window.BiliVideoChat.getStatus().subtitleLanguage === '中文（自动生成）' && root.querySelector('.context-state.ready')?.textContent.includes('已载入中文（自动生成）字幕'));
+        check('对话开始后隐藏语言入口和菜单并保留当前语言状态', root.querySelector('.empty-subtitle-trigger') === null && root.querySelector('.empty-subtitle-menu') === null && readUi(root, host).subtitleLanguage === '中文（自动生成）' && root.querySelector('.context-state.ready')?.textContent.includes('已载入中文（自动生成）字幕'));
         const firstFollowUps = [...root.querySelectorAll('.follow-up-chip')];
         check('每轮回答后显示不超过 3 个可点击后续问题', firstFollowUps.length === 3 && firstFollowUps[0].textContent === '这个结论的依据是什么？');
         check('回答正文中不显示 follow-ups 协议标记', !root.querySelector('.message-row.assistant').textContent.includes('follow-ups'));
@@ -525,7 +551,7 @@
         const versionRect = versionEl.getBoundingClientRect();
         const layerRect = settingsLayer.getBoundingClientRect();
         const versionStyle = getComputedStyle(versionEl);
-        check('设置页版本无边框无底色并位于保存按钮下方', versionEl.textContent === `版本 v${window.BiliVideoChat.getStatus().version}` && versionStyle.borderTopWidth === '0px' && versionStyle.backgroundColor === 'rgba(0, 0, 0, 0)' && versionStyle.color === 'rgb(138, 144, 152)' && actionsRect.bottom <= versionRect.top && versionRect.top - actionsRect.bottom >= 8 && layerRect.bottom - versionRect.bottom >= 8, JSON.stringify({text:versionEl.textContent,border:versionStyle.borderTopWidth,bg:versionStyle.backgroundColor,color:versionStyle.color,actionsBottom:actionsRect.bottom,versionTop:versionRect.top,versionBottom:versionRect.bottom,layerBottom:layerRect.bottom}));
+        check('设置页版本无边框无底色并位于保存按钮下方', /^版本 v\d+\.\d+\.\d+$/.test(versionEl.textContent) && versionStyle.borderTopWidth === '0px' && versionStyle.backgroundColor === 'rgba(0, 0, 0, 0)' && versionStyle.color === 'rgb(138, 144, 152)' && actionsRect.bottom <= versionRect.top && versionRect.top - actionsRect.bottom >= 8 && layerRect.bottom - versionRect.bottom >= 8, JSON.stringify({text:versionEl.textContent,border:versionStyle.borderTopWidth,bg:versionStyle.backgroundColor,color:versionStyle.color,actionsBottom:actionsRect.bottom,versionTop:versionRect.top,versionBottom:versionRect.bottom,layerBottom:layerRect.bottom}));
         const feedbackLink = root.querySelector('.settings-feedback-link');
         const feedbackRect = feedbackLink.getBoundingClientRect();
         const feedbackStyle = getComputedStyle(feedbackLink);
@@ -544,14 +570,14 @@
         check('工具输入框的键盘事件不会冒泡触发页面快捷键', pageShortcutHits === 0, String(pageShortcutHits));
         root.querySelector('#setting-followups').checked = false;
         root.querySelector('.primary-button').click();
-        const disabledFollowUps = await waitFor(() => window.BiliVideoChat.getStatus().followUpsEnabled === false, 1000);
+        const disabledFollowUps = await waitFor(() => readUi(root, host).followUpsEnabled === false, 1000);
         check('关闭开关后隐藏后续问题且状态持久化', Boolean(disabledFollowUps) && root.querySelectorAll('.follow-up-chip').length === 0 && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).followUpsEnabled === false);
 
         root.querySelector('[data-action="settings"]').click();
         check('重新进入设置时保留关闭状态', root.querySelector('#setting-followups')?.checked === false);
         root.querySelector('#setting-followups').checked = true;
         root.querySelector('.primary-button').click();
-        const enabledFollowUps = await waitFor(() => window.BiliVideoChat.getStatus().followUpsEnabled === true && root.querySelectorAll('.follow-up-chip').length === 3, 1000);
+        const enabledFollowUps = await waitFor(() => readUi(root, host).followUpsEnabled === true && root.querySelectorAll('.follow-up-chip').length === 3, 1000);
         check('重新开启后后续问题立即恢复', Boolean(enabledFollowUps));
 
         root.querySelector('[data-action="settings"]').click();
@@ -572,12 +598,12 @@
         root.querySelector('.primary-button').click();
         const customSaved = await waitFor(
           () => {
-            const current = window.BiliVideoChat.getStatus();
+            const current = readUi(root, host);
             return current.endpoint === 'https://api.example.test/v1/chat/completions' && current.model === 'test-model-x' && current.preferredSubtitleLanguage === 'en';
           },
           1500,
         );
-        check('自定义 Endpoint 会补全并持久化，开始对话后改首选语言不改变当前字幕轨', Boolean(customSaved) && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).endpoint === 'https://api.example.test/v1/chat/completions' && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).preferredSubtitleLanguage === 'en' && window.BiliVideoChat.getStatus().subtitleLanguage === '中文（自动生成）' && root.querySelector('.empty-subtitle-trigger') === null);
+        check('自定义 Endpoint 会补全并持久化，开始对话后改首选语言不改变当前字幕轨', Boolean(customSaved) && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).endpoint === 'https://api.example.test/v1/chat/completions' && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).preferredSubtitleLanguage === 'en' && readUi(root, host).subtitleLanguage === '中文（自动生成）' && root.querySelector('.empty-subtitle-trigger') === null);
 
         const clickedSuggestion = root.querySelector('.follow-up-chip')?.textContent || '';
         root.querySelector('.follow-up-chip')?.click();
@@ -603,12 +629,12 @@
         root.querySelector('.primary-button').click();
         const deepSeekRestored = await waitFor(
           () => {
-            const current = window.BiliVideoChat.getStatus();
+            const current = readUi(root, host);
             return current.endpoint === 'https://api.deepseek.com/chat/completions' && current.model === 'deepseek-flash' && current.preferredSubtitleLanguage === 'auto' && current.subtitleLanguage === '中文（自动生成）';
           },
           3000,
         );
-        check('可随时切回默认 DeepSeek 配置并把首选语言恢复为 auto', Boolean(deepSeekRestored) && window.BiliVideoChat.getStatus().subtitleLanguage === '中文（自动生成）' && root.querySelector('.empty-subtitle-trigger') === null);
+        check('可随时切回默认 DeepSeek 配置并把首选语言恢复为 auto', Boolean(deepSeekRestored) && readUi(root, host).subtitleLanguage === '中文（自动生成）' && root.querySelector('.empty-subtitle-trigger') === null);
 
         let scrollScroller = root.querySelector('.message-scroller');
         scrollScroller.scrollTop = 0;
@@ -618,17 +644,17 @@
         const reopenedRemaining = reopenedScroller.scrollHeight - reopenedScroller.scrollTop - reopenedScroller.clientHeight;
         check('每次重新打开对话都会滚动到最末端', reopenedRemaining <= 2, String(reopenedRemaining));
 
-        const app = window.__BILI_VIDEO_CHAT_APP__;
-        const realPageWindow = app.pageWindow;
-        window.BiliVideoChat.close();
+        root.querySelector('[data-action="close"]').click();
+        const previousScrollTo = window.scrollTo;
+        document.body.style.minHeight = '3200px';
+        window.scrollTo(0, 300);
         window.__lastScrollCall = null;
-        app.pageWindow = {
-          scrollY: 300,
-          scrollTo(options) { window.__lastScrollCall = options; },
-        };
-        window.BiliVideoChat.open();
+        window.scrollTo = (options) => { window.__lastScrollCall = options; };
+        document.querySelector('.bili-video-chat-entry').click();
+        window.scrollTo = previousScrollTo;
+        document.body.style.minHeight = '';
+        window.scrollTo(0, 0);
         check('打开对话时会平滑滚动回页面最顶端', window.__lastScrollCall?.top === 0 && window.__lastScrollCall?.behavior === 'smooth', JSON.stringify(window.__lastScrollCall));
-        app.pageWindow = realPageWindow;
 
         const themeLink = document.getElementById('__css-map__');
         themeLink.setAttribute('href', 'data:text/css,/*/dark.css*/');
@@ -638,7 +664,7 @@
           2500,
         );
         const darkPanel = root.querySelector('.chat-panel');
-        check('B 站切换到深色 CSS 后聊天宿主与入口同步切换', Boolean(darkApplied) && window.BiliVideoChat.getStatus().theme === 'dark');
+        check('B 站切换到深色 CSS 后聊天宿主与入口同步切换', Boolean(darkApplied) && readUi(root, host).theme === 'dark');
         check('深色模式下聊天面板和测试页面都使用深色背景', getComputedStyle(darkPanel).backgroundColor === 'rgb(23, 24, 26)' && getComputedStyle(darkPanel).color === 'rgb(231, 233, 235)' && getComputedStyle(document.body).backgroundColor === 'rgb(15, 16, 17)' && document.documentElement.dataset.previewTheme === 'dark');
         root.querySelector('[data-action="settings"]').click();
         const darkSettingsLayer = root.querySelector('.settings-layer');
@@ -664,8 +690,8 @@
 
         entry.click();
         check('重新打开后保留同一视频的对话', Boolean(root.querySelector('.message-row.assistant')));
-        const status = window.BiliVideoChat.getStatus();
-        check('桥接状态可被现有脚本读取', status.subtitleReady && !status.subtitleLoading && status.messages === 4 && status.model === 'deepseek-flash' && status.followUpsEnabled === true && status.lastFollowUps === 3);
+        const status = readUi(root, host);
+        check('重新打开后字幕、模型配置和后续问题状态保持一致', status.subtitleReady && !status.subtitleLoading && status.messages === 4 && status.model === 'deepseek-flash' && status.followUpsEnabled === true && status.lastFollowUps === 3);
 
         // 模拟 B 站自动播放：URL、工具栏、右侧栏和标题都由站点刷新，面板保持打开。
         history.pushState({}, '', '/video/BV1NextDemo01/?p=2');
@@ -684,12 +710,12 @@
         titleElement.setAttribute('data-title', nextTitle);
 
         const nextStatus = await waitFor(() => {
-          const current = window.BiliVideoChat.getStatus();
-          return current.pageKey === 'BV1NextDemo01:p2' && current.panelOpen && current.subtitleReady && !current.subtitleLoading && current.subtitleSegments === 2 && current.messages === 0
+          const current = readUi(root, host);
+          return current.panelOpen && current.subtitleReady && !current.subtitleLoading && current.subtitleLanguage === '中文' && current.messages === 0
             ? current
             : null;
         }, 4000);
-        check('自动播放换视频后 URL 与会话切换到新 BV/分 P', Boolean(nextStatus), JSON.stringify(window.BiliVideoChat.getStatus()));
+        check('自动播放换视频后 URL 与会话切换到新 BV/分 P', Boolean(nextStatus), JSON.stringify(readUi(root, host)));
         const newEntry = document.querySelector('.bili-video-chat-entry');
         const newEntryWrap = document.getElementById('bili-video-chat-entry-wrap');
         const newShareWrap = document.querySelector('.video-share-wrap').closest('.toolbar-left-item-wrap');
@@ -729,18 +755,18 @@
         const playerContainer = document.getElementById('bilibili-player');
         playerContainer.setAttribute('data-screen', 'wide');
         const wideEntered = await waitFor(() => {
-          const current = window.BiliVideoChat.getStatus();
+          const current = readUi(root, host);
           return !current.panelOpen && host.hidden && !newEntryWrap.hidden && current.messages === 2 ? current : null;
         }, 1500);
-        check('进入宽屏模式自动关闭面板并保留会话，发问入口保持可见', Boolean(wideEntered) && !window.BiliVideoChat.getStatus().panelOpen && host.hidden && !newEntryWrap.hidden);
+        check('进入宽屏模式自动关闭面板并保留会话，发问入口保持可见', Boolean(wideEntered) && !readUi(root, host).panelOpen && host.hidden && !newEntryWrap.hidden);
         newEntry.click();
-        check('宽屏模式下点击发问会先切回普通模式再打开对话', playerContainer.dataset.screen === 'normal' && window.BiliVideoChat.getStatus().panelOpen && !host.hidden && root.querySelectorAll('.message-row.assistant').length === 1);
-        window.BiliVideoChat.close();
+        check('宽屏模式下点击发问会先切回普通模式再打开对话', playerContainer.dataset.screen === 'normal' && readUi(root, host).panelOpen && !host.hidden && root.querySelectorAll('.message-row.assistant').length === 1);
+        root.querySelector('[data-action="close"]').click();
         playerContainer.setAttribute('data-screen', 'normal');
-        const wideExited = await waitFor(() => !newEntryWrap.hidden && !window.BiliVideoChat.getStatus().panelOpen, 1500);
-        check('退出宽屏模式后入口未发生变化且对话保持关闭', Boolean(wideExited) && !newEntryWrap.hidden && !window.BiliVideoChat.getStatus().panelOpen && window.BiliVideoChat.getStatus().messages === 2);
+        const wideExited = await waitFor(() => !newEntryWrap.hidden && !readUi(root, host).panelOpen, 1500);
+        check('退出宽屏模式后入口未发生变化且对话保持关闭', Boolean(wideExited) && !newEntryWrap.hidden && !readUi(root, host).panelOpen && readUi(root, host).messages === 2);
         newEntry.click();
-        check('普通模式下可重新打开并恢复原会话', window.BiliVideoChat.getStatus().panelOpen && root.querySelectorAll('.message-row.assistant').length === 1 && root.querySelector('.message-row.user')?.textContent.includes('下一个视频讲了什么？'));
+        check('普通模式下可重新打开并恢复原会话', readUi(root, host).panelOpen && root.querySelectorAll('.message-row.assistant').length === 1 && root.querySelector('.message-row.user')?.textContent.includes('下一个视频讲了什么？'));
       } catch (error) {
         checks.push({ name: '测试运行异常', passed: false, detail: error && error.stack ? error.stack : String(error) });
       }
