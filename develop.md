@@ -275,6 +275,19 @@ Kimi、GLM 当前值来自官方公开文档，但没有真实 Key 做过计费�
 
 左上角返回按钮同时承担关闭设置层和恢复对话焦点；按钮在纵向 flex 容器中容易因内容溢出被压缩，因此使用 `flex: 0 0 32px` 与 `min-height: 32px`。版本与 GitHub Issues 反馈位于保存区下方，使用低干扰页脚样式。
 
+### API Key 输入框、浏览器自动填充与遮蔽边界
+
+API Key 输入框同时面对两个目标：不把密钥明文展示出来，也不让浏览器把设置表单误识别成登录表单。
+
+- `type="password"` 会被 Chromium 密码管理器视为凭据字段。即使写 `autocomplete="off"`，密码管理器仍可能忽略它；紧邻在前的 API Endpoint 还可能一起被识别成“账号 + 密码”，导致两个输入框都出现自动填充提示。
+- `autocomplete="new-password"` 可能诱发浏览器“建议生成强密码”；`one-time-code` 表示短信验证码或一次性口令，可能诱发验证码提示。两者都不符合长期 API Key 的语义。
+- 当前实现把 API Key 设为 `type="text"`，通过 `-webkit-text-security: disc` 以圆点显示，并用 `.secret-input::placeholder` 取消占位文字的遮蔽。Endpoint 使用 `type="text" inputmode="url"` 与 `autocomplete="off"`，避免被当成 URL 输入框或账号字段。
+- `-webkit-text-security` 仍是带前缀的兼容属性。Chrome、Edge、Safari 和 Firefox 114+ 支持，旧版 Firefox 与 IE 不支持。不支持的环境可以回退到 `type="password"`，保留视觉遮蔽但可能重新触发自动填充；或实现独立的遮罩层。未实际观察到 1Password、LastPass、Bitwarden 等扩展误填前，不添加它们的私有忽略属性。
+
+关键安全边界：`-webkit-text-security` 只降低肩窥风险，不是对 API Key 的加密或访问控制。输入值仍在 DOM 的 `value` 中，Shadow DOM 使用 `mode: "open"`，页面脚本、浏览器扩展和 DevTools 仍能读取；屏幕阅读器也可能按普通文本输入框朗读。保存时，API Key 仍是本机油猴存储或 `localStorage` 中的明文 JSON；发送时也必须作为明文 Bearer Token 交给 Endpoint。原生 `type="password"` 同样不提供这些安全保证。
+
+真正可行的加强方向是使用权限和额度受限、可随时撤销的 Token，避免不可信 Endpoint、脚本和扩展，或不要把长期密钥放进页面上下文，改由服务端代理、浏览器凭据库或系统密钥库管理。
+
 ## 持久化与兼容标识
 
 正常 Tampermonkey 环境优先使用 `GM_getValue` / `GM_setValue` / `GM_deleteValue`；没有 GM API 时才回退 `localStorage`，用于本地 harness。
@@ -312,6 +325,7 @@ bili-video-chat.subtitle-track.v1:<BV号>:p<分P>
 ## 安全与隐私
 
 - API Key 仅存本机油猴存储，不写进仓库。
+- 输入框的圆点遮蔽只是视觉保护，不是 DOM、存储或传输加密；`-webkit-text-security` 和 `type="password"` 都不能阻止拥有页面、扩展或本机访问权的程序读取密钥。
 - 自定义 Endpoint 会收到 Key 和上下文，存在主动泄露风险，因此 UI 必须持续标明数据流向。
 - 模型输出先 HTML 转义，再按有限 Markdown 语法重建安全标签。
 - 链接只允许 `http://` / `https://`，时间戳按钮使用数值 `data-seek`。

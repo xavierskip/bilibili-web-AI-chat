@@ -76,6 +76,8 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(source.includes('href="https://github.com/xavierskip/bilibili-web-AI-chat/issues"'));
   assert.ok(source.includes('target="_blank" rel="noopener noreferrer"'));
   assert.ok(source.includes('class="settings-back-button"'));
+  assert.ok(source.includes("this.showToast('已保存');"));
+  assert.ok(!source.includes('this.showToast(`已保存：'));
   assert.ok(source.includes('settings-group-icon--subtitle'));
   assert.ok(source.includes('settings-group-icon--model'));
   assert.ok(source.includes('settings-group-icon--chat'));
@@ -106,12 +108,21 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(!clipboardSource.includes('__BILI_SUBTITLE_FOR_CHAT__'));
 });
 
-test('API Key 与机器输入字段使用正确的自动填充语义', () => {
+test('API Key 与机器输入字段避免触发 Chrome 自动填充', () => {
   assert.ok(
     source.includes(
-      '<input id="setting-api-key" class="text-input" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" value="${escapeHtml(this.state.settings.apiKey)}" placeholder="服务商提供的 API Key">',
+      '<input id="setting-api-key" class="text-input secret-input" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" value="${escapeHtml(this.state.settings.apiKey)}" placeholder="服务商提供的 API Key">',
     ),
   );
+  assert.ok(source.includes('-webkit-text-security: disc;'));
+  assert.ok(source.includes('.secret-input::placeholder'));
+  assert.ok(source.includes('-webkit-text-security: none;'));
+  assert.ok(
+    source.includes(
+      'id="setting-endpoint" class="text-input" type="text" inputmode="url" autocomplete="off"',
+    ),
+  );
+  assert.ok(!source.includes('id="setting-api-key" class="text-input" type="password"'));
   assert.ok(!source.includes('autocomplete="one-time-code"'));
   assert.ok(!source.includes('autocomplete="new-password"'));
 
@@ -121,6 +132,7 @@ test('API Key 与机器输入字段使用正确的自动填充语义', () => {
     'setting-preferred-subtitle-language',
   ]) {
     const tag = source.match(new RegExp(`<input id="${id}"[^>]*>`))?.[0] || '';
+    assert.ok(tag.includes('autocomplete="off"'), `${id} 应显式关闭自动填充`);
     assert.ok(tag.includes('autocapitalize="none"'), `${id} 应关闭自动大写`);
     assert.ok(tag.includes('autocorrect="off"'), `${id} 应关闭自动更正`);
     assert.ok(tag.includes('spellcheck="false"'), `${id} 应保留拼写检查关闭状态`);
