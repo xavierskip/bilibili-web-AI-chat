@@ -75,7 +75,8 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(source.includes("player.getAttribute('data-screen') === 'wide'"));
   assert.ok(source.includes('this.playerStateObserver = new MutationObserver(() => this.syncWideScreenMode())'));
   assert.ok(source.includes("document.querySelector('.bpx-player-ctrl-wide')"));
-  assert.ok(source.includes('if (isWideScreenMode() && !this.exitWideScreenMode()) return;'));
+  assert.ok(source.includes('this.state.pendingOpenAfterWideExit = true;'));
+  assert.ok(source.includes('if (!wide && this.state.pendingOpenAfterWideExit)'));
   assert.ok(!source.includes('宽屏模式下不显示对话入口'));
   assert.ok(!source.includes('this.entryWrap.hidden = this.state.wideScreenMode'));
   assert.ok(!source.includes('empty-subtitle-chevron'));

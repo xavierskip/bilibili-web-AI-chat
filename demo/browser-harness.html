@@ -149,6 +149,7 @@
       border-radius: 8px;
       background: var(--page-surface);
     }
+    body:has(#bilibili-player[data-screen="wide"]) .right-container { display: none; }
     .danmaku-wrap { padding: 14px; color: var(--page-danmaku); font-size: 13px; }
     #test-output {
       display: none;
@@ -221,7 +222,13 @@
     };
     document.querySelector('.bpx-player-ctrl-wide').addEventListener('click', () => {
       const player = document.getElementById('bilibili-player');
-      player.dataset.screen = player.dataset.screen === 'wide' ? 'normal' : 'wide';
+      if (player.dataset.screen === 'wide') {
+        window.setTimeout(() => {
+          player.dataset.screen = 'normal';
+        }, 80);
+      } else {
+        player.dataset.screen = 'wide';
+      }
     });
 
     const mockJsonResponse = (data, status = 200) => ({
@@ -878,7 +885,32 @@
         }, 1500);
         check('进入宽屏模式自动关闭面板并保留会话，发问入口保持可见', Boolean(wideEntered) && !readUi(root, host).panelOpen && host.hidden && !newEntryWrap.hidden);
         newEntry.click();
-        check('宽屏模式下点击发问会先切回普通模式再打开对话', playerContainer.dataset.screen === 'normal' && readUi(root, host).panelOpen && !host.hidden && root.querySelectorAll('.message-row.assistant').length === 1);
+        const wideExitOpened = await waitFor(
+          () =>
+            playerContainer.dataset.screen === 'normal' &&
+            readUi(root, host).panelOpen &&
+            !host.hidden,
+          1500,
+        );
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const wideScroller = root.querySelector('.message-scroller');
+        const wideScrollMax = wideScroller
+          ? Math.max(0, wideScroller.scrollHeight - wideScroller.clientHeight)
+          : -1;
+        check(
+          '宽屏退出布局恢复后再打开对话并滚动到底部',
+          Boolean(wideExitOpened) &&
+            playerContainer.dataset.screen === 'normal' &&
+            root.querySelectorAll('.message-row.assistant').length === 1 &&
+            wideScroller &&
+            Math.abs(wideScroller.scrollTop - wideScrollMax) <= 1,
+          JSON.stringify({
+            screen: playerContainer.dataset.screen,
+            panelOpen: readUi(root, host).panelOpen,
+            scrollTop: wideScroller?.scrollTop,
+            scrollMax: wideScrollMax,
+          }),
+        );
         root.querySelector('[data-action="close"]').click();
         playerContainer.setAttribute('data-screen', 'normal');
         const wideExited = await waitFor(() => !newEntryWrap.hidden && !readUi(root, host).panelOpen, 1500);

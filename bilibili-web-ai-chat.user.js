@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.12.6
+// @version      0.12.7
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @icon         https://static.hdslb.com/mobile/img/512.png
@@ -23,7 +23,7 @@
   'use strict';
 
   // 软件版本由发布流程维护，必须与 package.json 和油猴头保持一致，不属于用户可调参数。
-  const APP_VERSION = '0.12.6';
+  const APP_VERSION = '0.12.7';
 
   // ---------- 脚本级可调参数 ----------
   // 以下常量由整个用户脚本共享，但不是挂在 window 上的全局变量。
@@ -3332,6 +3332,7 @@
         panelOpen: false,
         settingsOpen: false,
         wideScreenMode: isWideScreenMode(),
+        pendingOpenAfterWideExit: false,
         settings: loadSettings(),
         subtitle: { ready: false, segments: [], text: '', meta: {}, receivedAt: 0 },
         videoInfo: {},
@@ -3553,6 +3554,7 @@
       this.state.lastError = '';
       this.state.settingsOpen = false;
       this.state.pending = false;
+      this.state.pendingOpenAfterWideExit = false;
       this.syncPanelPlacement();
       this.render({ scrollMode: 'bottom' });
       if (this.state.panelOpen) this.loadSubtitleFromBilibili();
@@ -3713,10 +3715,18 @@
       if (wide === this.state.wideScreenMode) return;
       this.state.wideScreenMode = wide;
       if (wide && this.state.panelOpen) {
+        this.state.pendingOpenAfterWideExit = false;
         this.closePanel();
         return;
       }
       this.updateEntryState();
+      if (!wide && this.state.pendingOpenAfterWideExit) {
+        this.state.pendingOpenAfterWideExit = false;
+        window.requestAnimationFrame(() => {
+          if (this.state.wideScreenMode || isWideScreenMode()) return;
+          this.openPanel();
+        });
+      }
     }
 
     exitWideScreenMode() {
@@ -3726,14 +3736,22 @@
       }
       const wideControl = document.querySelector('.bpx-player-ctrl-wide');
       if (!wideControl) return false;
+      this.state.wideScreenMode = true;
       wideControl.click();
-      this.state.wideScreenMode = false;
       return true;
     }
 
     openPanel() {
       if (!isVideoPage()) return;
-      if (isWideScreenMode() && !this.exitWideScreenMode()) return;
+      if (this.state.pendingOpenAfterWideExit) return;
+      if (isWideScreenMode()) {
+        this.state.pendingOpenAfterWideExit = true;
+        if (!this.exitWideScreenMode()) {
+          this.state.pendingOpenAfterWideExit = false;
+          this.updateEntryState();
+        }
+        return;
+      }
       this.ensurePageKey();
       this.state.panelOpen = true;
       if (!this.state.settings.apiKey) this.state.settingsOpen = true;
@@ -4545,7 +4563,22 @@
         );
         return;
       }
-      scroller.scrollTop = scroller.scrollHeight;
+      const scrollToBottom = () => {
+        scroller.scrollTop = scroller.scrollHeight;
+      };
+      scrollToBottom();
+      window.requestAnimationFrame(() => {
+        if (
+          scroller.isConnected &&
+          this.shadowRoot &&
+          this.shadowRoot.contains(scroller) &&
+          this.state.panelOpen &&
+          this.host &&
+          !this.host.hidden
+        ) {
+          scrollToBottom();
+        }
+      });
     }
 
     buildPanelHtml() {
