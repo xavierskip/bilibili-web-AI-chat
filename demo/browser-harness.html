@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bili Video Chat · 浏览器集成测试</title>
+  <meta name="description" content="合成测试标题, 视频播放量 99999、弹幕量 888、点赞数 777，相关视频：不应进入简介">
   <link id="__css-map__" rel="stylesheet" href="data:text/css,/*/light.css*/">
   <style>
     * { box-sizing: border-box; }
@@ -240,13 +241,31 @@
           message: 'OK',
           data: {
             bvid: isNextVideo ? 'BV1NextDemo01' : 'BV1A3411z7V6',
+            aid: isNextVideo ? 1002 : 1001,
             title: isNextVideo ? '自动播放的下一个视频' : '合成测试视频：字幕定位',
+            desc: isNextVideo ? '' : '用于预览的完整简介',
+            desc_v2: null,
+            pubdate: 1790577797,
+            duration: isNextVideo ? 120 : 728,
+            videos: isNextVideo ? 2 : 1,
+            owner: { name: isNextVideo ? '下一位 UP 主' : '示例 UP 主' },
+            stat: isNextVideo
+              ? { view: 200, danmaku: 2, reply: 3, like: 4, coin: 5, favorite: 6, share: 7 }
+              : { view: 31086, danmaku: 23, reply: 145, like: 2387, coin: 199, favorite: 148, share: 108 },
+            dimension: { width: isNextVideo ? 1920 : 3840, height: isNextVideo ? 1080 : 2160 },
+            ugc_season: isNextVideo
+              ? null
+              : {
+                  title: '示例合集',
+                  ep_count: 2,
+                  sections: [{ episodes: [{ bvid: 'BV1A3411z7V6' }, { bvid: 'BV1OtherDemo' }] }],
+                },
             pages: isNextVideo
               ? [
-                  { cid: 701, part: 'P1 自动播放第一段' },
-                  { cid: 702, part: 'P2 自动播放第二段' },
+                  { cid: 701, part: 'P1 自动播放第一段', duration: 60, dimension: { width: 1920, height: 1080 } },
+                  { cid: 702, part: 'P2 自动播放第二段', duration: 60, dimension: { width: 1920, height: 1080 } },
                 ]
-              : [{ cid: 399107744, part: 'P1 合成测试' }],
+              : [{ cid: 399107744, part: 'P1 合成测试', duration: 728, dimension: { width: 3840, height: 2160 }, asr_language: 'cmn' }],
           },
         });
       }
@@ -256,6 +275,11 @@
           code: 0,
           message: 'OK',
           data: {
+            login_mid: 999999,
+            name: '不应进入 Prompt 的登录用户',
+            ip_info: { ip: '203.0.113.55', province: '测试省' },
+            asr_language: 'cmn',
+            bgm_info: { music_title: isNextVideo ? '发现《下一首测试音乐》' : '发现《测试背景音乐》' },
             subtitle: {
               subtitles: isNextVideo
                 ? [
@@ -503,6 +527,35 @@
           return current.preferredSubtitleLanguage === 'auto' && current.subtitleLanguage === '中文（自动生成）' && !current.subtitleLoading;
         }, 3000);
         check('首选语言 auto 会重新选择字幕列表第一项', Boolean(preferredAuto) && root.querySelector('.empty-subtitle-trigger')?.textContent === '中文（自动生成）');
+
+        const previewRequestsBefore = window.__requests.length;
+        const promptPreview = window.BiliVideoChat.getPromptPreview('预览问题');
+        check(
+          'Prompt 预览不发请求、可带入草稿并使用结构化视频快照',
+          promptPreview.messages[0].role === 'system' &&
+            promptPreview.messages.at(-1).content === '预览问题' &&
+            promptPreview.systemPrompt.includes('- 标题：合成测试视频：字幕定位') &&
+            promptPreview.systemPrompt.includes('- 发布时间：2026-09-28 14:43:17') &&
+            promptPreview.systemPrompt.includes('- 分辨率：3840 × 2160') &&
+            promptPreview.systemPrompt.includes('- 所属合集：示例合集（第 1 / 2 集）') &&
+            promptPreview.systemPrompt.includes('- 平台统计（抓取时快照）：播放 31,086 · 弹幕 23 · 评论 145 · 点赞 2,387 · 投币 199 · 收藏 148 · 分享 108') &&
+            promptPreview.systemPrompt.includes('- 播放器识别 BGM：测试背景音乐') &&
+            promptPreview.systemPrompt.includes('<video_description>\n用于预览的完整简介\n</video_description>') &&
+            promptPreview.systemPrompt.includes('<subtitle_transcript>\n[00:00]') &&
+            !promptPreview.systemPrompt.includes('视频播放量 99999') &&
+            !promptPreview.systemPrompt.includes('不应进入 Prompt 的登录用户') &&
+            !promptPreview.systemPrompt.includes('203.0.113.55') &&
+            promptPreview.videoInfo.description === '用于预览的完整简介' &&
+            promptPreview.videoInfo.descriptionSource === 'view.data.desc' &&
+            promptPreview.history.messagesSelected === 1 &&
+            window.__requests.length === previewRequestsBefore,
+          JSON.stringify({
+            videoInfo: promptPreview.videoInfo,
+            messagesSelected: promptPreview.history.messagesSelected,
+            requestsDelta: window.__requests.length - previewRequestsBefore,
+            systemHead: promptPreview.systemPrompt.slice(0, 900),
+          }),
+        );
 
         const textarea = root.querySelector('#chat-input');
         textarea.value = '关键点在哪里？';
