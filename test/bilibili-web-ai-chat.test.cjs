@@ -88,6 +88,22 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(source.includes('href="https://github.com/xavierskip/bilibili-web-AI-chat/issues"'));
   assert.ok(source.includes('target="_blank" rel="noopener noreferrer"'));
   assert.ok(source.includes('class="settings-back-button"'));
+  assert.ok(source.includes('id="setting-token-usage"'));
+  assert.ok(
+    source.includes(
+      '<small>开启后显示最近一次已完成的模型调用，不显示更早调用，也不做累计。默认不开启</small>',
+    ),
+  );
+  assert.ok(source.includes('id="token-usage"'));
+  assert.ok(source.includes('class="composer-usage"'));
+  assert.ok(!source.includes('class="message-usage"'));
+  assert.ok(
+    source.includes(
+      'showTokenUsage: saved.showTokenUsage === true && saved.showTokenUsageExplicit === true',
+    ),
+  );
+  assert.ok(source.includes('showTokenUsageExplicit: true'));
+  assert.ok(source.includes('showTokenUsage: this.state.settings.showTokenUsage === true'));
   assert.ok(source.includes("this.showToast('已保存');"));
   assert.ok(!source.includes('this.showToast(`已保存：'));
   assert.ok(source.includes('settings-group-icon--subtitle'));
@@ -123,6 +139,7 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(source.includes("definePageGlobal('__BILI_VIDEO_CHAT_APP__'"));
   assert.ok(source.includes('setSubtitle: (input, meta) => app.setSubtitle(input, meta)'));
   assert.ok(source.includes('getStatus: () => app.getStatus()'));
+  assert.ok(source.includes('getHistoryStatus: () => app.getHistoryStatus()'));
   assert.ok(
     source.includes('当前没有可用字幕。请确认已登录 B 站，且当前视频拥有字幕。'),
   );
@@ -167,7 +184,7 @@ test('API Key 与机器输入字段避免触发 Chrome 自动填充', () => {
     assert.ok(tag.includes('spellcheck="false"'), `${id} 应保留拼写检查关闭状态`);
   }
 
-  for (const id of ['chat-input', 'setting-provider', 'setting-followups']) {
+  for (const id of ['chat-input', 'setting-provider', 'setting-followups', 'setting-token-usage']) {
     const tag = source.match(new RegExp(`<[^>]*id="${id}"[^>]*>`))?.[0] || '';
     assert.ok(!tag.includes('autocapitalize='), `${id} 不应关闭自动大写`);
     assert.ok(!tag.includes('autocorrect='), `${id} 不应关闭自动更正`);
@@ -385,15 +402,77 @@ test('消息存储保留后续问题，但发送给模型时只包含 role 和 c
       role: 'assistant',
       content: '回答',
       suggestions: ['追问一', '追问二', '追问三'],
+      usage: {
+        promptTokens: 1200,
+        completionTokens: 80,
+        totalTokens: 1280,
+        cachedTokens: 256,
+        cacheMissTokens: 944,
+        reasoningTokens: 20,
+      },
     },
     { role: 'user', content: '继续' },
   ];
   const stored = core.sanitizeMessages(history);
   assert.deepEqual(plain(stored[1].suggestions), ['追问一', '追问二', '追问三']);
+  assert.deepEqual(plain(stored[1].usage), history[1].usage);
 
   const request = core.buildRequestMessages('SYSTEM', history);
   assert.deepEqual(plain(request[2]), { role: 'assistant', content: '回答' });
   assert.ok(!Object.prototype.hasOwnProperty.call(request[2], 'suggestions'));
+  assert.ok(!Object.prototype.hasOwnProperty.call(request[2], 'usage'));
+});
+
+test('Token usage 解析兼容 DeepSeek 与常见 OpenAI 字段并可格式化展示', () => {
+  const deepseekUsage = core.extractTokenUsage({
+    usage: {
+      prompt_tokens: 205664,
+      completion_tokens: 494,
+      total_tokens: 206158,
+      prompt_tokens_details: { cached_tokens: 256 },
+      completion_tokens_details: { reasoning_tokens: 142 },
+      prompt_cache_hit_tokens: 256,
+      prompt_cache_miss_tokens: 205408,
+    },
+  });
+  assert.deepEqual(plain(deepseekUsage), {
+    promptTokens: 205664,
+    completionTokens: 494,
+    totalTokens: 206158,
+    cachedTokens: 256,
+    cacheMissTokens: 205408,
+    reasoningTokens: 142,
+  });
+  const summary = plain(core.formatTokenUsage(deepseekUsage));
+  assert.equal(summary.text, '↑ 256/206k  ↓ 494  △ 206k');
+  assert.equal(
+    summary.title,
+    '输入 205,664（缓存命中 256，缓存未命中 205,408）；输出 494（推理 142）；总合计 206,158',
+  );
+
+  const compatibleUsage = core.extractTokenUsage({
+    input_tokens: 1000,
+    output_tokens: 50,
+    input_tokens_details: { cached_tokens: 128 },
+  });
+  assert.deepEqual(plain(compatibleUsage), {
+    promptTokens: 1000,
+    completionTokens: 50,
+    cachedTokens: 128,
+  });
+  assert.deepEqual(plain(core.formatTokenUsage(compatibleUsage)), {
+    text: '↑ 128/1k  ↓ 50',
+    title: '输入 1,000（缓存命中 128）；输出 50',
+  });
+  assert.equal(core.extractTokenUsage({ usage: {} }), null);
+  assert.equal(core.extractTokenUsage(null), null);
+
+  assert.equal(core.formatCompactTokenCount(999), '999');
+  assert.equal(core.formatCompactTokenCount(1000), '1k');
+  assert.equal(core.formatCompactTokenCount(2432), '2.4k');
+  assert.equal(core.formatCompactTokenCount(234455), '234k');
+  assert.equal(core.formatCompactTokenCount(4544543), '4.5m');
+  assert.equal(core.formatCompactTokenCount(999600), '1m');
 });
 
 test('超长字幕按完整句子截断并明确标记覆盖范围', () => {
@@ -419,6 +498,30 @@ test('超长字幕按完整句子截断并明确标记覆盖范围', () => {
   assert.match(context.content, /不能据此断言未收录的后文没有提及/);
 });
 
+test('默认字幕预算可容纳长视频，并在达到上限时截断完整字幕条', () => {
+  const longSegments = Array.from({ length: 15000 }, (_item, index) => ({
+    from: index,
+    to: index + 1,
+    text: '长字幕测试内容',
+  }));
+  const longTranscript = core.buildTranscript({ segments: longSegments, text: '' });
+  assert.equal(longTranscript.truncated, false);
+  assert.equal(longTranscript.includedSegments, longSegments.length);
+
+  const oversizedSegments = Array.from({ length: 30000 }, (_item, index) => ({
+    from: index,
+    to: index + 1,
+    text: '长字幕测试内容',
+  }));
+  const oversizedTranscript = core.buildTranscript({ segments: oversizedSegments, text: '' });
+  assert.equal(oversizedTranscript.truncated, true);
+  assert.ok(oversizedTranscript.includedSegments > 0);
+  assert.ok(oversizedTranscript.includedSegments < oversizedSegments.length);
+  assert.ok(oversizedTranscript.charCount <= core.MAX_TRANSCRIPT_CHARS);
+  assert.equal(core.MAX_TRANSCRIPT_CHARS, 500000);
+  assert.equal(core.MAX_HISTORY_CHARS, 32000);
+});
+
 test('对话请求只保留最近且连续的上下文，并始终附带 system', () => {
   const history = [
     { role: 'assistant', content: '孤立的旧回答' },
@@ -441,6 +544,67 @@ test('对话请求只保留最近且连续的上下文，并始终附带 system'
   assert.equal(oversized.length, 2);
   assert.ok(oversized[1].content.length <= 30);
   assert.ok(oversized[1].content.endsWith('…'));
+});
+
+test('默认历史预算按连续窗口选择消息，并可精确报告省略范围', () => {
+  const makeRounds = (rounds, questionLength, answerLength) => {
+    const messages = [];
+    for (let index = 0; index < rounds; index += 1) {
+      const number = String(index + 1);
+      messages.push({
+        role: 'user',
+        content: `问${number}:${'问'.repeat(questionLength - number.length - 2)}`,
+      });
+      messages.push({
+        role: 'assistant',
+        content: `答${number}:${'答'.repeat(answerLength - number.length - 2)}`,
+      });
+    }
+    messages.push({ role: 'user', content: '当前追问' });
+    return messages;
+  };
+
+  const mediumHistory = makeRounds(20, 100, 800);
+  const medium = core.selectHistoryWindow(mediumHistory);
+  assert.equal(medium.maxHistoryChars, 32000);
+  assert.equal(medium.sourceMessages, 41);
+  assert.equal(medium.messages.length, 41);
+  assert.equal(medium.omittedMessages, 0);
+  assert.equal(medium.contentChars, 18004);
+  assert.equal(medium.budgetChars, 18004 + 41 * 12);
+  assert.equal(medium.indices[0], 0);
+  assert.equal(medium.indices.at(-1), 40);
+  assert.equal(medium.truncatedLatest, false);
+
+  const longHistory = makeRounds(30, 200, 2000);
+  const long = core.selectHistoryWindow(longHistory);
+  assert.equal(long.sourceMessages, 61);
+  assert.equal(long.messages.length, 29);
+  assert.equal(long.omittedMessages, 32);
+  assert.equal(long.contentChars, 30804);
+  assert.equal(long.budgetChars, 30804 + 29 * 12);
+  assert.equal(long.indices[0], 32);
+  assert.equal(long.indices.at(-1), 60);
+  assert.equal(long.messages[0].role, 'user');
+  assert.equal(long.messages.at(-1).content, '当前追问');
+
+  const heavyAnswer = core.selectHistoryWindow([
+    { role: 'user', content: '上一问' },
+    { role: 'assistant', content: '答'.repeat(32000) },
+    { role: 'user', content: '当前追问' },
+  ]);
+  assert.equal(heavyAnswer.messages.length, 1);
+  assert.equal(heavyAnswer.indices[0], 2);
+  assert.equal(heavyAnswer.omittedMessages, 2);
+  assert.equal(heavyAnswer.contentChars, 4);
+
+  const oversizedLatest = core.selectHistoryWindow([
+    { role: 'user', content: '长'.repeat(40000) },
+  ]);
+  assert.equal(oversizedLatest.truncatedLatest, true);
+  assert.equal(oversizedLatest.contentChars, 32000);
+  assert.equal(oversizedLatest.budgetChars, 32012);
+  assert.ok(oversizedLatest.messages[0].content.endsWith('…'));
 });
 
 test('Markdown 渲染会转义 HTML，并把时间戳变成可点击跳转按钮', () => {
@@ -479,6 +643,15 @@ test('DeepSeek 客户端按官方格式发送模型、消息和 Bearer Key', asy
         status: 200,
         text: JSON.stringify({
           choices: [{ message: { role: 'assistant', content: '定位到 [00:10]。' } }],
+          usage: {
+            prompt_tokens: 1234,
+            completion_tokens: 56,
+            total_tokens: 1290,
+            prompt_tokens_details: { cached_tokens: 256 },
+            completion_tokens_details: { reasoning_tokens: 20 },
+            prompt_cache_hit_tokens: 256,
+            prompt_cache_miss_tokens: 978,
+          },
         }),
       };
     },
@@ -489,6 +662,14 @@ test('DeepSeek 客户端按官方格式发送模型、消息和 Bearer Key', asy
     { role: 'user', content: '问题' },
   ]);
   assert.equal(answer, '定位到 [00:10]。');
+  assert.deepEqual(plain(client.lastUsage), {
+    promptTokens: 1234,
+    completionTokens: 56,
+    totalTokens: 1290,
+    cachedTokens: 256,
+    cacheMissTokens: 978,
+    reasoningTokens: 20,
+  });
   assert.equal(captured.url, core.DEEPSEEK_ENDPOINT);
   assert.equal(captured.method, 'POST');
   assert.equal(captured.headers.Authorization, 'Bearer sk-test-secret');

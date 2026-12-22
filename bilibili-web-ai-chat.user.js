@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.11.3
+// @version      0.11.7
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @icon         https://static.hdslb.com/mobile/img/512.png
@@ -22,22 +22,47 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.11.3';
+  // 软件版本由发布流程维护，必须与 package.json 和油猴头保持一致，不属于用户可调参数。
+  const APP_VERSION = '0.11.7';
+
+  // ---------- 脚本级可调参数 ----------
+  // 以下常量由整个用户脚本共享，但不是挂在 window 上的全局变量。
+  // JavaScript 的 String.length 统计的是 UTF-16 字符单元，不等于模型 token；
+  // 因此下述字符预算用于稳定地限制请求规模，不是精确的 token 计数器。
   const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
   const DEFAULT_MODEL = 'deepseek-flash';
   const LEGACY_DEEPSEEK_MODEL_MAP = {
     'deepseek-chat': 'deepseek-flash',
     'deepseek-reasoner': 'deepseek-v4-pro',
   };
+  // B 站数据源：先由 view 接口取得当前分 P 的 cid，再由播放器接口取得字幕轨列表。
   const BILIBILI_VIEW_API = 'https://api.bilibili.com/x/web-interface/view';
   const BILIBILI_PLAYER_API = 'https://api.bilibili.com/x/player/wbi/v2';
+  // 单次模型接口请求的默认超时时间（毫秒）；字幕文件下载另有固定的 15 秒超时。
   const REQUEST_TIMEOUT_MS = 120000;
+  // 单条用户输入最多允许发送的字符数；用于发送前校验、输入框 maxlength 和字数提示。
   const MAX_USER_INPUT = 4000;
+  // 每轮回答最多接受并展示的后续问题数量；它们复用同一次模型请求，不会额外发起请求。
   const MAX_FOLLOW_UP_OPTIONS = 3;
-  const MAX_TRANSCRIPT_CHARS = 48000;
-  const MAX_HISTORY_CHARS = 16000;
+  // 进入 system “字幕资料”的字符预算。计数包含每条的时间戳、空格和换行，
+  // 不是纯字幕正文字数；超出时从第一条起按完整字幕条截断，只影响发送的 Prompt，
+  // 不会删除本地已下载的完整字幕。普通短视频只发送实际长度，不会补足到该上限。
+  // 50 万字符面向长上下文模型：实测 8 小时、311,844 字符的字幕可以完整发送。
+  // 字符数不等于 token 数；中文、数字和标点可能占用更多 token，叠加历史与回答后
+  // 仍可能超出模型窗口。32K/128K 等本地小窗口模型应结合真实 token 能力调低该值。
+  const MAX_TRANSCRIPT_CHARS = 500000;
+  // 除 system 外，每次请求最多附带的近期对话字符预算。只统计 user/assistant 的
+  // 正文，不包含 system 规则、视频信息、字幕或 suggestions 字段，但包含本次新问题。
+  // 选择消息时每条按 content.length + 12 估算，从最新对话向前连续纳入；
+  // 超出后只停止发送更早消息，不会删除本地记录，也不代表实际 JSON 请求的精确长度。
+  const MAX_HISTORY_CHARS = 32000;
+  // 每个视频在本机最多保存的消息条数，即约 30 轮一问一答；与发送窗口相互独立。
   const MAX_STORED_MESSAGES = 60;
+  // 页面兜底同步间隔（毫秒）：定时复查当前视频/分 P、主题、播放器宽屏状态、
+  // “发问”入口和面板位置，修复 B 站 SPA 重建或观察器漏掉的 DOM 变化。
+  // 它不轮询 B 站接口、字幕文件、模型请求或对话消息。
   const PAGE_SYNC_INTERVAL_MS = 1000;
+  // B 站头部水合完成后额外等待的时间（毫秒），避免在页面仍重建 DOM 时过早挂载。
   const HYDRATION_SETTLE_MS = 350;
   const HOST_ISOLATED_EVENTS = ['keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'change'];
   const STORAGE_KEYS = {
@@ -557,6 +582,7 @@
   function sanitizeMessages(messages, options = {}) {
     if (!Array.isArray(messages)) return [];
     const preserveSuggestions = options.preserveSuggestions !== false;
+    const preserveUsage = options.preserveUsage !== false;
     return messages
       .filter(
         (message) =>
@@ -571,18 +597,26 @@
           const suggestions = normalizeFollowUpSuggestions(message.suggestions);
           if (suggestions.length) sanitized.suggestions = suggestions;
         }
+        if (preserveUsage && message.role === 'assistant' && message.usage) {
+          const usage = extractTokenUsage(message.usage);
+          if (usage) sanitized.usage = usage;
+        }
         return sanitized;
       });
   }
 
-  function buildRequestMessages(systemMessage, history, options = {}) {
+  function selectHistoryWindow(history, options = {}) {
     const maxHistoryChars =
       Number.isFinite(options.maxHistoryChars) && options.maxHistoryChars > 0
         ? options.maxHistoryChars
         : MAX_HISTORY_CHARS;
-    const messages = sanitizeMessages(history, { preserveSuggestions: false });
+    const messages = sanitizeMessages(history, {
+      preserveSuggestions: false,
+      preserveUsage: false,
+    });
     const selected = [];
     let totalChars = 0;
+    let truncatedLatest = false;
 
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index];
@@ -590,16 +624,36 @@
       if (selected.length > 0 && totalChars + cost > maxHistoryChars) break;
       if (selected.length === 0 && message.content.length > maxHistoryChars) {
         const shortened = `${message.content.slice(0, Math.max(0, maxHistoryChars - 1))}…`;
-        selected.unshift({ role: message.role, content: shortened });
+        selected.unshift({
+          message: { role: message.role, content: shortened },
+          index,
+          cost: shortened.length + 12,
+        });
         totalChars += shortened.length + 12;
+        truncatedLatest = true;
         break;
       }
-      selected.unshift(message);
+      selected.unshift({ message, index, cost });
       totalChars += cost;
     }
 
-    while (selected.length > 0 && selected[0].role === 'assistant') selected.shift();
-    return [{ role: 'system', content: systemMessage }, ...selected];
+    while (selected.length > 0 && selected[0].message.role === 'assistant') selected.shift();
+    const selectedMessages = selected.map((entry) => entry.message);
+    return {
+      maxHistoryChars,
+      sourceMessages: messages.length,
+      messages: selectedMessages,
+      indices: selected.map((entry) => entry.index),
+      contentChars: selectedMessages.reduce((sum, message) => sum + message.content.length, 0),
+      budgetChars: selected.reduce((sum, entry) => sum + entry.cost, 0),
+      omittedMessages: Math.max(0, messages.length - selectedMessages.length),
+      truncatedLatest,
+    };
+  }
+
+  function buildRequestMessages(systemMessage, history, options = {}) {
+    const selection = selectHistoryWindow(history, options);
+    return [{ role: 'system', content: systemMessage }, ...selection.messages];
   }
 
   function renderInlineMarkdown(rawText) {
@@ -784,6 +838,137 @@
     return '';
   }
 
+  function tokenCount(value) {
+    const number = toFiniteNumber(value);
+    return number === null || number < 0 ? null : Math.trunc(number);
+  }
+
+  function firstTokenCount(...values) {
+    for (const value of values) {
+      const count = tokenCount(value);
+      if (count !== null) return count;
+    }
+    return null;
+  }
+
+  function extractTokenUsage(payload) {
+    if (!payload || typeof payload !== 'object') return null;
+    const usage =
+      payload.usage && typeof payload.usage === 'object' ? payload.usage : payload;
+    const promptDetails =
+      usage.prompt_tokens_details && typeof usage.prompt_tokens_details === 'object'
+        ? usage.prompt_tokens_details
+        : usage.input_tokens_details && typeof usage.input_tokens_details === 'object'
+          ? usage.input_tokens_details
+          : {};
+    const completionDetails =
+      usage.completion_tokens_details && typeof usage.completion_tokens_details === 'object'
+        ? usage.completion_tokens_details
+        : usage.output_tokens_details && typeof usage.output_tokens_details === 'object'
+          ? usage.output_tokens_details
+          : {};
+    const result = {
+      promptTokens: firstTokenCount(
+        usage.prompt_tokens,
+        usage.input_tokens,
+        usage.promptTokens,
+        usage.inputTokens,
+      ),
+      completionTokens: firstTokenCount(
+        usage.completion_tokens,
+        usage.output_tokens,
+        usage.completionTokens,
+        usage.outputTokens,
+      ),
+      totalTokens: firstTokenCount(usage.total_tokens, usage.totalTokens),
+      cachedTokens: firstTokenCount(
+        promptDetails.cached_tokens,
+        promptDetails.cachedTokens,
+        usage.prompt_cache_hit_tokens,
+        usage.cachedTokens,
+        usage.cached_tokens,
+      ),
+      cacheMissTokens: firstTokenCount(
+        usage.prompt_cache_miss_tokens,
+        usage.cacheMissTokens,
+        usage.cache_miss_tokens,
+      ),
+      reasoningTokens: firstTokenCount(
+        completionDetails.reasoning_tokens,
+        completionDetails.reasoningTokens,
+        usage.reasoning_tokens,
+        usage.reasoningTokens,
+      ),
+    };
+    for (const key of Object.keys(result)) {
+      if (result[key] === null) delete result[key];
+    }
+    return Object.keys(result).length ? result : null;
+  }
+
+  function formatTokenCount(value) {
+    const count = tokenCount(value);
+    return count === null ? '' : String(count).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  function formatCompactTokenCount(value) {
+    const count = tokenCount(value);
+    if (count === null) return '';
+    if (count < 1000) return String(count);
+    if (count < 999500) {
+      const scaled = count / 1000;
+      return `${scaled < 100 ? scaled.toFixed(1).replace(/\.0$/, '') : Math.round(scaled)}k`;
+    }
+    if (count < 999500000) {
+      const scaled = count / 1000000;
+      return `${scaled < 100 ? scaled.toFixed(1).replace(/\.0$/, '') : Math.round(scaled)}m`;
+    }
+    const scaled = count / 1000000000;
+    return `${scaled < 100 ? scaled.toFixed(1).replace(/\.0$/, '') : Math.round(scaled)}b`;
+  }
+
+  function formatTokenUsage(usage) {
+    const normalized = extractTokenUsage(usage);
+    if (!normalized) return { text: '', title: '' };
+    const compactParts = [];
+    const exactParts = [];
+    if (normalized.promptTokens !== undefined) {
+      const prompt = formatTokenCount(normalized.promptTokens);
+      if (normalized.cachedTokens !== undefined) {
+        compactParts.push(
+          `↑ ${formatCompactTokenCount(normalized.cachedTokens)}/${formatCompactTokenCount(normalized.promptTokens)}`,
+        );
+        const miss =
+          normalized.cacheMissTokens !== undefined
+            ? `，缓存未命中 ${formatTokenCount(normalized.cacheMissTokens)}`
+            : '';
+        exactParts.push(`输入 ${prompt}（缓存命中 ${formatTokenCount(normalized.cachedTokens)}${miss}）`);
+      } else {
+        compactParts.push(`↑ ${formatCompactTokenCount(normalized.promptTokens)}`);
+        exactParts.push(`输入 ${prompt}`);
+      }
+    } else if (normalized.cachedTokens !== undefined) {
+      compactParts.push(`↑ ${formatCompactTokenCount(normalized.cachedTokens)}`);
+      exactParts.push(`缓存命中 ${formatTokenCount(normalized.cachedTokens)}`);
+    }
+    if (normalized.completionTokens !== undefined) {
+      const reasoning =
+        normalized.reasoningTokens !== undefined
+          ? `（推理 ${formatTokenCount(normalized.reasoningTokens)}）`
+          : '';
+      compactParts.push(`↓ ${formatCompactTokenCount(normalized.completionTokens)}`);
+      exactParts.push(`输出 ${formatTokenCount(normalized.completionTokens)}${reasoning}`);
+    }
+    if (normalized.totalTokens !== undefined) {
+      compactParts.push(`△ ${formatCompactTokenCount(normalized.totalTokens)}`);
+      exactParts.push(`总合计 ${formatTokenCount(normalized.totalTokens)}`);
+    }
+    return {
+      text: compactParts.join('  '),
+      title: exactParts.join('；'),
+    };
+  }
+
   function apiHttpError(status, rawText, serviceName = '模型服务') {
     const serviceMessage = extractApiMessage(rawText);
     if (status === 400) {
@@ -881,9 +1066,11 @@
       this.serviceName = cleanText(options.serviceName) || getApiServiceLabel(this.endpoint);
       this.transport = options.transport || gmTransport;
       this.timeout = options.timeout || REQUEST_TIMEOUT_MS;
+      this.lastUsage = null;
     }
 
     async chat(messages, options = {}) {
+      this.lastUsage = null;
       if (!this.apiKey) {
         throw new ApiClientError('请先在设置中填写 API Key。', 'MISSING_API_KEY');
       }
@@ -929,6 +1116,7 @@
       } catch (_error) {
         throw new ApiClientError(`${this.serviceName} 返回了无法解析的数据，请稍后重试。`, 'INVALID_RESPONSE', status);
       }
+      this.lastUsage = extractTokenUsage(parsed);
       const content = extractAssistantContent(parsed);
       if (!content) {
         throw new ApiClientError(`${this.serviceName} 没有返回有效回答，请稍后重试。`, 'EMPTY_RESPONSE', status);
@@ -1286,6 +1474,8 @@
         ? normalizeSubtitleLanguagePreference(saved.preferredSubtitleLanguage)
         : 'auto',
       followUpsEnabled: saved.followUpsEnabled !== false,
+      // v0.11.4 曾默认开启；只认可新版本中用户显式保存的开启状态。
+      showTokenUsage: saved.showTokenUsage === true && saved.showTokenUsageExplicit === true,
     };
   }
 
@@ -2003,6 +2193,7 @@
     }
     .composer-hint {
       display: flex;
+      align-items: center;
       justify-content: space-between;
       gap: 8px;
       margin-top: 6px;
@@ -2010,6 +2201,24 @@
       color: #a0a5ab;
       font-size: 10px;
       line-height: 14px;
+    }
+    .composer-shortcut {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .composer-meta {
+      display: inline-flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+    }
+    .composer-usage {
+      color: #7d8a96;
+      font-variant-numeric: tabular-nums;
+      cursor: default;
     }
     .settings-layer {
       position: absolute;
@@ -2485,6 +2694,9 @@
     }
     :host([data-theme="dark"]) .composer-hint {
       color: #747a82;
+    }
+    :host([data-theme="dark"]) .composer-usage {
+      color: #8d98a3;
     }
     :host([data-theme="dark"]) .settings-layer {
       background: rgba(23, 24, 26, .99);
@@ -3452,9 +3664,31 @@
         endpoint: this.state.settings.endpoint,
         model: this.state.settings.model,
         followUpsEnabled: this.state.settings.followUpsEnabled !== false,
+        showTokenUsage: this.state.settings.showTokenUsage === true,
         lastFollowUps: lastAssistant && Array.isArray(lastAssistant.suggestions)
           ? lastAssistant.suggestions.length
           : 0,
+        lastUsage: lastAssistant && lastAssistant.usage ? lastAssistant.usage : null,
+      };
+    }
+
+    getHistoryStatus() {
+      const selection = selectHistoryWindow(this.state.messages, {
+        maxHistoryChars: MAX_HISTORY_CHARS,
+      });
+      return {
+        maxHistoryChars: selection.maxHistoryChars,
+        messagesInState: this.state.messages.length,
+        messagesEligible: selection.sourceMessages,
+        messagesSelected: selection.messages.length,
+        omittedMessages: selection.omittedMessages,
+        selectedContentChars: selection.contentChars,
+        selectedBudgetChars: selection.budgetChars,
+        firstSelectedIndex: selection.indices[0] ?? null,
+        lastSelectedIndex: selection.indices.length
+          ? selection.indices[selection.indices.length - 1]
+          : null,
+        latestMessageTruncated: selection.truncatedLatest,
       };
     }
 
@@ -3554,6 +3788,7 @@
       const endpointInput = this.shadowRoot?.getElementById('setting-endpoint');
       const modelInput = this.shadowRoot?.getElementById('setting-model');
       const followUpsInput = this.shadowRoot?.getElementById('setting-followups');
+      const tokenUsageInput = this.shadowRoot?.getElementById('setting-token-usage');
       const preferredLanguageInput = this.shadowRoot?.getElementById(
         'setting-preferred-subtitle-language',
       );
@@ -3564,6 +3799,7 @@
         preferredLanguageInput ? preferredLanguageInput.value : 'zh',
       );
       const followUpsEnabled = followUpsInput ? Boolean(followUpsInput.checked) : true;
+      const showTokenUsage = tokenUsageInput ? Boolean(tokenUsageInput.checked) : false;
       if (!endpoint) {
         this.showToast('请输入有效的 HTTP(S) API Endpoint');
         if (endpointInput) endpointInput.focus();
@@ -3586,6 +3822,8 @@
         model,
         preferredSubtitleLanguage,
         followUpsEnabled,
+        showTokenUsage,
+        showTokenUsageExplicit: true,
       };
       storageSetJson(STORAGE_KEYS.settings, this.state.settings);
       this.state.settingsOpen = false;
@@ -3683,14 +3921,17 @@
       let failedBeforeAnswer = false;
       try {
         const rawAnswer = await client.chat(requestMessages, { signal: controller.signal });
+        const usage = client.lastUsage;
         if (this.state.pageKey !== pageKey || this.state.controller !== controller) return;
         const parsed = parseAssistantResponse(rawAnswer, { includeSuggestions: followUpsEnabled });
         if (!parsed.content) throw new Error('模型服务没有返回有效回答，请稍后重试。');
-        this.state.messages.push({
+        const assistantMessage = {
           role: 'assistant',
           content: parsed.content,
           suggestions: parsed.suggestions,
-        });
+        };
+        if (usage) assistantMessage.usage = usage;
+        this.state.messages.push(assistantMessage);
         this.persistConversation();
       } catch (error) {
         if (this.state.pageKey !== pageKey || this.state.controller !== controller) return;
@@ -3987,6 +4228,16 @@
       const errorHtml = this.state.lastError
         ? `<div class="error-banner" role="alert">${escapeHtml(this.state.lastError)}</div>`
         : '';
+      const lastAssistant = [...this.state.messages]
+        .reverse()
+        .find((message) => message.role === 'assistant');
+      const usageSummary =
+        this.state.settings.showTokenUsage === true && lastAssistant
+          ? formatTokenUsage(lastAssistant.usage)
+          : { text: '', title: '' };
+      const usageHtml = usageSummary.text
+        ? `<span id="token-usage" class="composer-usage" title="${escapeHtml(usageSummary.title)}" aria-label="最近一次调用 Token 用量：${escapeHtml(usageSummary.title)}">${escapeHtml(usageSummary.text)}</span>`
+        : '';
 
       return `
         <div class="chat-panel" aria-label="视频 AI 对话">
@@ -4019,8 +4270,11 @@
               </button>
             </div>
             <div class="composer-hint">
-              <span>Enter 发送 · Shift+Enter 换行</span>
-              <span id="input-counter">${this.state.draft.length}/${MAX_USER_INPUT}</span>
+              <span class="composer-shortcut">Enter 发送 · Shift+Enter 换行</span>
+              <span class="composer-meta">
+                ${usageHtml}
+                <span id="input-counter">${this.state.draft.length}/${MAX_USER_INPUT}</span>
+              </span>
             </div>
           </footer>
           ${this.state.settingsOpen ? this.renderSettings() : ''}
@@ -4231,6 +4485,13 @@
                   <small>最多显示 3 个可点击问题，默认开启。</small>
                 </span>
               </label>
+              <label class="toggle-field" for="setting-token-usage">
+                <input id="setting-token-usage" type="checkbox" ${this.state.settings.showTokenUsage === true ? 'checked' : ''}>
+                <span class="toggle-copy">
+                  <strong>显示 Token 用量</strong>
+                  <small>开启后显示最近一次已完成的模型调用，不显示更早调用，也不做累计。默认不开启</small>
+                </span>
+              </label>
               <div class="settings-context">
                 <div>协议：POST /chat/completions · Bearer 鉴权 · 非流式</div>
                 <div>默认：DeepSeek（api.deepseek.com）</div>
@@ -4262,6 +4523,7 @@
       close: () => app.closePanel(),
       toggle: () => app.togglePanel(),
       getStatus: () => app.getStatus(),
+      getHistoryStatus: () => app.getHistoryStatus(),
     };
   }
 
@@ -4336,6 +4598,10 @@
     detectPageTheme,
     ensureFollowUpSuggestions,
     escapeHtml,
+    extractTokenUsage,
+    formatCompactTokenCount,
+    formatTokenCount,
+    formatTokenUsage,
     formatTimestamp,
     getApiPreset,
     getApiServiceLabel,
@@ -4348,6 +4614,7 @@
     parseCssColorLuminance,
     parseClockToSeconds,
     pickBilibiliSubtitleTrack,
+    selectHistoryWindow,
     renderInlineMarkdown,
     renderRichText,
     sanitizeMessages,

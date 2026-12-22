@@ -206,7 +206,7 @@
       history.replaceState(null, '', '/video/BV1A3411z7V6/?p=1');
     }
     window.__gmStore = new Map([
-      ['bili-video-chat.settings.v1', JSON.stringify({ apiKey: 'sk-local-integration-test', model: 'deepseek-chat' })],
+      ['bili-video-chat.settings.v1', JSON.stringify({ apiKey: 'sk-local-integration-test', model: 'deepseek-chat', showTokenUsage: true })],
     ]);
     window.GM_getValue = (key, fallback) => (window.__gmStore.has(key) ? window.__gmStore.get(key) : fallback);
     window.GM_setValue = (key, value) => window.__gmStore.set(key, value);
@@ -333,6 +333,15 @@
               },
             },
           ],
+          usage: {
+            prompt_tokens: 1234,
+            completion_tokens: 56,
+            total_tokens: 1290,
+            prompt_tokens_details: { cached_tokens: 256 },
+            completion_tokens_details: { reasoning_tokens: 20 },
+            prompt_cache_hit_tokens: 256,
+            prompt_cache_miss_tokens: 978,
+          },
         });
       }
       return mockJsonResponse({ error: { message: 'unexpected mock URL: ' + url } }, 404);
@@ -366,6 +375,7 @@
           model: saved.model || 'deepseek-flash',
           preferredSubtitleLanguage: saved.preferredSubtitleLanguage || 'auto',
           followUpsEnabled: saved.followUpsEnabled !== false,
+          showTokenUsage: saved.showTokenUsage === true && saved.showTokenUsageExplicit === true,
         };
       };
       const readUi = (shadowRoot, hostElement) => {
@@ -386,6 +396,9 @@
           model: settings.model,
           followUpsEnabled: settings.followUpsEnabled,
           lastFollowUps: shadowRoot.querySelectorAll('.follow-up-chip').length,
+          showTokenUsage: settings.showTokenUsage,
+          usageItems: shadowRoot.querySelectorAll('.composer-usage').length,
+          usageText: shadowRoot.querySelector('.composer-usage')?.textContent || '',
         };
       };
 
@@ -509,6 +522,7 @@
         const firstFollowUps = [...root.querySelectorAll('.follow-up-chip')];
         check('每轮回答后显示不超过 3 个可点击后续问题', firstFollowUps.length === 3 && firstFollowUps[0].textContent === '这个结论的依据是什么？');
         check('回答正文中不显示 follow-ups 协议标记', !root.querySelector('.message-row.assistant').textContent.includes('follow-ups'));
+        check('Token 用量默认关闭且不显示在每条回答下方', !root.querySelector('.composer-usage') && !root.querySelector('.message-usage'));
 
         const request = window.__requests.find((item) => item.url === 'https://api.deepseek.com/chat/completions');
         const requestBody = request ? JSON.parse(request.options.body) : null;
@@ -534,6 +548,20 @@
         const storedConversation = conversationEntry ? JSON.parse(conversationEntry[1]) : null;
         check('对话按视频写入油猴存储', storedConversation?.messages?.length === 2, JSON.stringify(storedConversation));
         check('后续问题随助手消息一起持久化', storedConversation?.messages?.[1]?.suggestions?.length === 3);
+        check('Token usage 随助手消息一起持久化', storedConversation?.messages?.[1]?.usage?.promptTokens === 1234 && storedConversation?.messages?.[1]?.usage?.cacheMissTokens === 978);
+        const historyRequestsBefore = window.__requests.length;
+        const historyStatus = window.BiliVideoChat.getHistoryStatus();
+        check(
+          '调试桥可只读预览当前历史窗口而不发起请求',
+          historyStatus.maxHistoryChars === 32000 &&
+            historyStatus.messagesInState === 2 &&
+            historyStatus.messagesSelected === 2 &&
+            historyStatus.omittedMessages === 0 &&
+            historyStatus.firstSelectedIndex === 0 &&
+            historyStatus.lastSelectedIndex === 1 &&
+            historyStatus.latestMessageTruncated === false &&
+            window.__requests.length === historyRequestsBefore,
+        );
 
         root.querySelector('[data-action="settings"]').click();
         const settingsInput = root.querySelector('#setting-api-key');
@@ -556,7 +584,7 @@
         const feedbackRect = feedbackLink.getBoundingClientRect();
         const feedbackStyle = getComputedStyle(feedbackLink);
         check('版本旁提供同样低调的 GitHub Issues 反馈链接', feedbackLink.textContent === '反馈' && feedbackLink.href === 'https://github.com/xavierskip/bilibili-web-AI-chat/issues' && feedbackLink.target === '_blank' && feedbackLink.rel === 'noopener noreferrer' && feedbackStyle.color === versionStyle.color && feedbackStyle.backgroundColor === 'rgba(0, 0, 0, 0)' && feedbackStyle.borderTopWidth === '0px' && Math.abs((feedbackRect.top + feedbackRect.height / 2) - (versionRect.top + versionRect.height / 2)) < 1 && feedbackRect.left > versionRect.right);
-        check('设置页默认显示 DeepSeek、Endpoint、迁移后模型、auto 字幕偏好和后续问题开关', settingsInput?.value === 'sk-local-integration-test' && root.querySelector('#setting-provider')?.value === 'deepseek' && root.querySelector('#setting-endpoint')?.value === 'https://api.deepseek.com/chat/completions' && root.querySelector('#setting-model')?.value === 'deepseek-flash' && root.querySelector('#setting-preferred-subtitle-language')?.value === 'auto' && root.querySelector('#setting-followups')?.checked === true);
+        check('设置页默认显示 DeepSeek、Endpoint、迁移后模型、auto 字幕偏好、后续问题和关闭的 Token 用量开关', settingsInput?.value === 'sk-local-integration-test' && root.querySelector('#setting-provider')?.value === 'deepseek' && root.querySelector('#setting-endpoint')?.value === 'https://api.deepseek.com/chat/completions' && root.querySelector('#setting-model')?.value === 'deepseek-flash' && root.querySelector('#setting-preferred-subtitle-language')?.value === 'auto' && root.querySelector('#setting-followups')?.checked === true && root.querySelector('#setting-token-usage')?.checked === false);
         const modelInput = root.querySelector('#setting-model');
         check('模型输入通过原生 datalist 显示预设候选', modelInput?.getAttribute('list') === 'setting-model-options' && [...root.querySelectorAll('#setting-model-options option')].map((option) => option.value).join('|') === 'deepseek-flash|deepseek-v4-pro');
         let pageShortcutHits = 0;
@@ -579,6 +607,43 @@
         root.querySelector('.primary-button').click();
         const enabledFollowUps = await waitFor(() => readUi(root, host).followUpsEnabled === true && root.querySelectorAll('.follow-up-chip').length === 3, 1000);
         check('重新开启后后续问题立即恢复', Boolean(enabledFollowUps));
+
+        root.querySelector('[data-action="settings"]').click();
+        root.querySelector('#setting-token-usage').checked = true;
+        root.querySelector('.primary-button').click();
+        const enabledUsage = await waitFor(() => {
+          const current = readUi(root, host);
+          return current.showTokenUsage === true && current.usageItems === 1 ? current : null;
+        }, 1000);
+        check(
+          '开启后在 composer-hint 中用箭头紧凑显示最近一次 Token 用量',
+          Boolean(enabledUsage) &&
+            enabledUsage.usageText === '↑ 256/1.2k  ↓ 56  △ 1.3k' &&
+            root.querySelector('.message-usage') === null &&
+            root.querySelector('.composer-usage')?.getAttribute('title')?.includes('缓存命中 256') &&
+            root.querySelector('.composer-usage')?.getAttribute('title')?.includes('总合计 1,290'),
+          enabledUsage?.usageText || '',
+        );
+
+        root.querySelector('[data-action="settings"]').click();
+        check('重新进入设置时保留 Token 用量开启状态', root.querySelector('#setting-token-usage')?.checked === true);
+        root.querySelector('#setting-token-usage').checked = false;
+        root.querySelector('.primary-button').click();
+        const disabledUsage = await waitFor(() => {
+          const current = readUi(root, host);
+          return current.showTokenUsage === false && current.usageItems === 0 ? current : null;
+        }, 1000);
+        check('关闭开关后立即隐藏 composer-hint 用量并持久化', Boolean(disabledUsage) && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).showTokenUsage === false);
+
+        root.querySelector('[data-action="settings"]').click();
+        check('重新进入设置时保留 Token 用量关闭状态', root.querySelector('#setting-token-usage')?.checked === false);
+        root.querySelector('#setting-token-usage').checked = true;
+        root.querySelector('.primary-button').click();
+        const reenabledUsage = await waitFor(() => {
+          const current = readUi(root, host);
+          return current.showTokenUsage === true && current.usageItems === 1 ? current : null;
+        }, 1000);
+        check('重新开启后 Token 用量立即恢复', Boolean(reenabledUsage) && reenabledUsage.usageText === '↑ 256/1.2k  ↓ 56  △ 1.3k');
 
         root.querySelector('[data-action="settings"]').click();
         root.querySelector('[data-action="cancel-settings"]').click();
@@ -691,7 +756,7 @@
         entry.click();
         check('重新打开后保留同一视频的对话', Boolean(root.querySelector('.message-row.assistant')));
         const status = readUi(root, host);
-        check('重新打开后字幕、模型配置和后续问题状态保持一致', status.subtitleReady && !status.subtitleLoading && status.messages === 4 && status.model === 'deepseek-flash' && status.followUpsEnabled === true && status.lastFollowUps === 3);
+        check('重新打开后字幕、模型配置、后续问题和 Token 用量状态保持一致', status.subtitleReady && !status.subtitleLoading && status.messages === 4 && status.model === 'deepseek-flash' && status.followUpsEnabled === true && status.lastFollowUps === 3 && status.showTokenUsage === true && status.usageItems >= 1);
 
         // 模拟 B 站自动播放：URL、工具栏、右侧栏和标题都由站点刷新，面板保持打开。
         history.pushState({}, '', '/video/BV1NextDemo01/?p=2');

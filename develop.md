@@ -158,11 +158,13 @@ UI 设计经历了几次调整：
 
 调试与兼容入口保留三种方式：
 
-- `BiliVideoChat.setSubtitle(subtitle, meta)`，以及 `open`、`close`、`toggle`、`clearSubtitle`、`getStatus`。
+- `BiliVideoChat.setSubtitle(subtitle, meta)`，以及 `open`、`close`、`toggle`、`clearSubtitle`、`getStatus`、`getHistoryStatus`。
 - 预先写入 `__BILI_SUBTITLE_FOR_CHAT__`。
 - 派发 `bili-video-chat:subtitle` 自定义事件。
 
 这些入口用于调试、自动化验证和兼容旧字幕工具，不应出现在普通用户界面或 README 操作说明中。`__BILI_VIDEO_CHAT_APP__` 以不可枚举属性暴露应用实例，便于重载时销毁旧实例和深入调试。由于它们位于页面上下文，同页脚本可以访问；不要通过桥接传入并发送敏感内容。
+
+`BiliVideoChat.getHistoryStatus()` 只读预览下一次请求将采用的历史窗口，不发起 API 请求。它复用生产代码的 `selectHistoryWindow`，返回 `maxHistoryChars`、状态中消息数、可参与消息数、实际选中数、省略数、选中正文与含每条 12 字符结构开销的预算、首尾选中索引及最新消息是否被截断。这样可用真实页面会话验证 `MAX_HISTORY_CHARS`，无需连续聊天消耗 Token。
 
 ## 模型接口
 
@@ -228,7 +230,7 @@ Kimi、GLM 当前值来自官方公开文档，但没有真实 Key 做过计费�
 - 引用字幕时使用 `[MM:SS]` / `[HH:MM:SS]`。
 - 未找到要明确说明，不能编造。
 
-字幕预算为 `48,000` 字符，按完整字幕条截断，并将截断状态告知模型与用户。历史预算为 `16,000` 字符，从最新消息向前取连续窗口。
+字幕预算为 `500,000` 字符，按完整字幕条截断，并将截断状态告知模型与用户。该上限由实测 8 小时、311,844 字符的字幕校准，为长上下文模型保留余量；普通短视频仍只发送实际字幕长度。历史预算为 `32,000` 字符，从最新消息向前取连续窗口。这里的预算是带时间戳文本的 JavaScript 字符数，不是精确 token 数，中文、数字和标点的 token 化比例可能使实际 token 数接近甚至超过字符数；不能据此保证不超出模型窗口，32K/128K 等本地小窗口模型或自定义接口要相应调低。
 
 ### 后续问题协议
 
@@ -239,6 +241,12 @@ Kimi、GLM 当前值来自官方公开文档，但没有真实 Key 做过计费�
 ```
 
 脚本解析并移除标记，最多保留 3 个，存入 assistant 消息的 `suggestions`。格式失败时尝试宽松解析；不足时用默认问题补齐。`buildRequestMessages` 只把 `{ role, content }` 发给模型，不把 UI 的 `suggestions` 回灌。
+
+### Token 用量展示
+
+模型响应含 `usage` 时，`DeepSeekClient` 将标准化的输入、输出、合计、缓存命中、缓存未命中和推理 Token 保存在实例的 `lastUsage`，不改变 `chat()` 默认返回字符串的兼容性。`sendMessage` 把该摘要附加到 assistant 消息并持久化；展示只读取保存的摘要，不会重新请求接口。
+
+设置项 `showTokenUsage` 默认关闭。开启时，仅在输入框底部 `composer-hint` 统一显示最近一次已完成的模型调用，不显示更早调用，也不做累计，不进入每条回答。可见格式为 `↑ 缓存命中/输入合计 ↓ 输出 △ 总合计`，缺失字段自动省略，大数使用 `k/m/b` 缩写；`title` 与无障碍标签保留精确值及缓存未命中、推理 Token。关闭时该区域不占位。`sanitizeMessages` 保留本地存储的 `usage`，但 `buildRequestMessages` 明确剥离它，避免把界面统计再次发送给模型。未返回 `usage` 的兼容接口不显示统计。旧 v0.11.4 可能把默认开启值写入存储，因此新版本只有同时保存 `showTokenUsageExplicit: true` 时才把该开关恢复为开启，确保升级后的实际默认状态仍为关闭。
 
 ## 滚动与阅读体验
 
@@ -314,7 +322,19 @@ bili-video-chat.subtitle-track.v1:<BV号>:p<分P>
 {
   "messages": [
     { "role": "user", "content": "..." },
-    { "role": "assistant", "content": "...", "suggestions": ["..."] }
+    {
+      "role": "assistant",
+      "content": "...",
+      "suggestions": ["..."],
+      "usage": {
+        "promptTokens": 205664,
+        "completionTokens": 494,
+        "totalTokens": 206158,
+        "cachedTokens": 256,
+        "cacheMissTokens": 205408,
+        "reasoningTokens": 142
+      }
+    }
   ],
   "updatedAt": 1790000000000
 }
@@ -341,8 +361,8 @@ npm test
 npm run check
 ```
 
-- `test/bilibili-web-ai-chat.test.cjs`：纯函数、协议、模型接口、字幕 API、多字幕轨、Markdown 安全、后续问题、迁移逻辑。
-- `demo/browser-harness.html`：无真实网络依赖的浏览器集成测试，模拟 B 站 DOM、自动播放重建、主题、字幕切换、设置页、宽屏切换、滚动行为、自定义 Endpoint。
+- `test/bilibili-web-ai-chat.test.cjs`：纯函数、协议、模型接口、Token usage 解析与脱敏边界、字幕 API、多字幕轨、Markdown 安全、后续问题、迁移逻辑。
+- `demo/browser-harness.html`：无真实网络依赖的浏览器集成测试，模拟 B 站 DOM、自动播放重建、主题、字幕切换、设置页、Token 用量显示开关、宽屏切换、滚动行为、自定义 Endpoint。
 
 测试数量会持续变化，不写进文档，运行命令查看当前结果。
 
@@ -352,7 +372,142 @@ npm run check
 
 流式渲染是体验优化，但会让 SSE 跨服务差异、分片 Markdown、后续问题标记、停止后部分回答、错误回滚和持久化复杂化。定位为默认关闭的实验功能，不阻塞当前正确性，细节见 `plan.md`。
 
-时间戳 RAG 对长字幕有价值，但会引入分块、索引、召回、邻接扩展、索引失效和额外成本。当前完整字幕 + 48,000 字预算对中短视频更简单、结果更稳定，暂不采用；只有出现明确长字幕质量案例再评估。
+时间戳 RAG 对长字幕有价值，但会引入分块、索引、召回、邻接扩展、索引失效和额外成本。当前完整字幕 + 500,000 字预算对长视频更简单、定位结果也更直接，暂不采用；只有出现明确长字幕质量案例再评估。
+
+## 实测、兼容与维护速查（2026-12-22）
+
+### B 站数据源与 Prompt 来源
+
+运行时只使用两个 B 站 JSON 接口和一个动态字幕文件地址：
+
+| 来源 | 实际读取 | 不使用的数据 |
+| --- | --- | --- |
+| `GET /x/web-interface/view?bvid=...` | `bvid`、`title`、`pages[p-1].cid`、`pages[p-1].part` | UP 主、统计、标签、简介等接口字段 |
+| `GET /x/player/wbi/v2?bvid=...&cid=...` | `data.subtitle.subtitles[]` 中的语言、轨道类型和字幕 URL | 播放地址、弹幕及播放器其他字段 |
+| `subtitle_url` → `subtitle_url_v2` | 字幕 JSON 的 `body: [{ from, to, content }]` | 原始 JSON 结构和结束时间 `to` 不进入 Prompt |
+
+- 两个 B 站接口由页面上下文直接 `fetch`，携带登录 Cookie；`wbi/v2` 当前没有计算 `w_rid`、`wts` 签名，路径名不代表已实现 WBI 签名，接口要求变化时需重新验证。
+- 字幕 CDN 下载走 `GM_xmlhttpRequest`，带 B 站 Referer、`anonymous: true`，主地址失败后再试 v2。
+- Prompt 中的标题、UP 主、简介、时长等由 `getVideoInfo()` 从页面 DOM、`<video>` 和 `__INITIAL_STATE__` 读取，不是由 `view` 接口返回的元数据填充。
+- 当前不读取弹幕、评论、标签、相关推荐、AI 总结或章节。新增数据源必须经过独立抓取、白名单提取、长度预算、不可信文本隔离和测试，不能把原始响应直接塞入 system Prompt。
+
+### 可调常量与实际计数口径
+
+脚本顶部的预算常量都使用 JavaScript `String.length`，统计 UTF-16 字符单元，不是模型 token。修改前先区分以下口径：
+
+| 常量 | 当前值 | 真实含义 |
+| --- | ---: | --- |
+| `REQUEST_TIMEOUT_MS` | `120000` | 模型接口单次非流式请求超时；字幕文件下载另有 15 秒超时 |
+| `MAX_USER_INPUT` | `4000` | 单条用户问题去掉首尾空白后的最大允许长度；正常 UI 的 `maxlength` 会先限制，绕过输入框调用 `sendMessage()` 时弹出“问题太长”提示并且不发请求 |
+| `MAX_FOLLOW_UP_OPTIONS` | `3` | 每轮最多解析并展示的后续问题；复用同一次模型请求，不额外调用 API |
+| `MAX_TRANSCRIPT_CHARS` | `500000` | system 字幕资料预算，包含每条时间戳、空格和换行；超出后从第一条起按完整字幕条截断，只影响发送内容，不删除本地完整字幕 |
+| `MAX_HISTORY_CHARS` | `32000` | 除 system 外选择近期 `user`/`assistant` 正文的预算；不含 `suggestions`、`usage`，包含本次新问题，每条另按 12 字符估算结构开销 |
+| `MAX_STORED_MESSAGES` | `60` | 每个视频在本机保存的最近消息数，约 30 轮；与发送窗口独立 |
+| `PAGE_SYNC_INTERVAL_MS` | `1000` | 页面兜底同步间隔，检查视频/分 P、主题、宽屏、入口和面板位置；不轮询 B 站、字幕或模型接口 |
+| `HYDRATION_SETTLE_MS` | `350` | B 站头部水合后额外等待时间，避免在页面重建 DOM 时过早挂载 |
+
+`APP_VERSION` 由发布流程维护，必须与 `package.json` 和油猴元数据保持一致，不属于用户可调参数；它放在可调参数区之外。版本一致性由单测约束。
+
+`MAX_TRANSCRIPT_CHARS` 与 `MAX_HISTORY_CHARS` 是相互独立的字符护栏，不是总 token 上限，也不能保证任何模型都不超窗。使用本地 32K/128K 上下文模型或限制更小的代理网关时，应主动调低。
+
+### 长字幕与真实 Token 记录
+
+使用一个 8 小时 10 分的视频对 DeepSeek `deepseek-flash` 做了两次真实计费验证：
+
+| 项目 | 截断请求 | 完整字幕请求 |
+| --- | ---: | ---: |
+| 字幕条目 | 9,187 / 14,219 | 14,219 / 14,219 |
+| 字幕 `charCount` | 截断后约六成 | 311,844 |
+| `prompt_tokens` | 131,476 | 205,263 |
+| `completion_tokens` | 315 | 261 |
+| `reasoning_tokens` | 148 | 114 |
+| 缓存命中 | 128 | 256 |
+
+- 完整 311,844 字符字幕被模型成功接收，最后一条时间为 `[08:10:25]`，与视频总长基本一致。
+- 该样本的整份 Prompt 约为 `0.658 token/字符`。这只是 DeepSeek 该模型、该字幕时间戳格式下的样本比例，不是通用换算率；不能把 500,000 字符直接当成固定 50 万 token。
+- 按同一密度粗估，500,000 字符上限约对应 33 万输入 token，之后还要叠加历史与输出预留。它适合长上下文模型，不适合 128K 模型直接照搬。
+
+### 历史窗口的真实行为
+
+`selectHistoryWindow()` 是 `buildRequestMessages()` 和生产调试接口共用的唯一实现。它从最新消息向前取连续窗口，遇到下一条超预算即停止；若窗口开头是孤立 assistant 会删除。不会跳过一条超大回答继续带更早消息，也不会摘要或抽样。
+
+使用当前 `MAX_HISTORY_CHARS = 32000` 的确定性模拟：
+
+- 20 轮，用户约 100 字符、助手约 800 字符，加当前追问共 41 条：全部选中，正文 18,004 字符，含每条 12 字符开销共 18,496。
+- 30 轮，用户约 200 字符、助手约 2,000 字符，加当前追问共 61 条：选中最近 29 条，省略 32 条，正文 30,804 字符，预算 31,152。
+- 单条消息超过预算时才会把这一条截到预算并追加省略号；正常用户问题受 4,000 字符限制，不会走该路径。超长旧回答更常见的结果是整条落在窗口之外。
+
+本地保存、界面显示和实际发送是三件事：超出 `MAX_HISTORY_CHARS` 的消息仍显示和保存在本机，只是不再进入下一次请求。请求对象中的 assistant 消息会被剥离 `suggestions` 和 `usage`，只保留 `role` 与 `content`。
+
+### DeepSeek 文档核对、思考模式与缓存
+
+截至 2026-12-22，DeepSeek `POST /chat/completions` 文档确认：
+
+- 省略 `thinking` 和 `reasoning_effort` 时默认开启思考模式；默认强度为 `high`。设置 `thinking: { "type": "disabled" }` 或 `reasoning_effort: "none"` 可关闭，但这些是 DeepSeek 专属参数。
+- 思考模式返回 `message.reasoning_content`，并计入 `completion_tokens_details.reasoning_tokens`。脚本只读取最终 `message.content`，不展示或保存 `reasoning_content`，也不会把它回传为历史，但推理 Token 仍计入输出成本。
+- `usage.prompt_tokens = prompt_cache_hit_tokens + prompt_cache_miss_tokens`；`prompt_tokens_details.cached_tokens` 与 `prompt_cache_hit_tokens` 相同。
+- 上下文缓存是服务端自动、尽力而为的前缀缓存，不是持久状态。两次完整字幕请求相隔约 14 小时 46 分时，只命中 256 tokens、未命中 205,007 tokens；随后快速追问时，`prompt_tokens = 205,994`，命中升至 205,568、仅未命中 426。间隔过久、前缀变化、淘汰或路由差异都可能降低命中。
+
+脚本没有发送 `thinking`、`reasoning_effort` 或任何缓存控制字段，所以当前 DeepSeek 的思考行为来自服务端默认值，不是脚本显式开启。
+
+### Token 用量显示
+
+- `DeepSeekClient.chat()` 保持返回回答字符串的兼容接口，解析后的用量放在实例 `lastUsage`。
+- 用量随助手消息持久化，但设置 `showTokenUsage` 默认关闭；只有新版本用户显式保存开启状态 `showTokenUsageExplicit: true` 才保持开启，避免旧默认值影响升级。
+- 开启后只在 `composer-hint` 显示最近一次已完成调用，不显示更早调用、不累计、不出现在回答下方。
+- 可见格式：`↑ 缓存命中/输入合计  ↓ 输出  △ 总合计`；例如 `↑ 206k/206k  ↓ 567  △ 207k`。无缓存字段时省略斜杠部分，无总合计时省略三角项。
+- 大数使用 `k/m/b` 缩写；悬停 `title` 和无障碍标签保留精确输入、缓存命中、缓存未命中、输出、推理与总合计。
+- 兼容性边界：未返回 `usage` 的接口不显示；用量统计永远不会进入下一轮模型请求。
+
+### 多厂商兼容原则
+
+- 保留最小 OpenAI Chat Completions 交集：`model`、`messages`、`stream: false`、Bearer 鉴权和 `choices[0].message.content`。
+- 不主动发送 DeepSeek、Kimi、GLM 任一家的专属思考、缓存、工具或安全扩展参数；不支持的接口不会因为遇到未知字段而直接 400。
+- Kimi、GLM 只是文档预设，尚未用真实 Key 验证；Anthropic、Gemini 原生协议不属于该兼容层，应通过 OpenAI 兼容网关接入。
+- 模型返回数组形式 `content` 可拼接；缺失 usage 可忽略；后续问题标记缺失或格式错误有默认建议兜底。
+- 不为追求厂商专属能力牺牲基础可用性。只有积累真实 Key 测试结果后，才考虑新增可选适配。
+
+### 浏览器调试命令
+
+在已安装最新版脚本的 B 站视频页打开 DevTools Console：
+
+```js
+// 脚本和当前页面状态
+BiliVideoChat.getStatus();
+
+// 字幕上下文是否截断、实际收录多少条
+const app = window.__BILI_VIDEO_CHAT_APP__;
+console.table(app.getContextStatus().transcript);
+console.log(app.state.subtitle.meta);
+
+// 只读预览当前历史窗口，不发起模型请求
+BiliVideoChat.getHistoryStatus();
+```
+
+`getHistoryStatus()` 返回示例：
+
+```json
+{
+  "maxHistoryChars": 32000,
+  "messagesInState": 61,
+  "messagesEligible": 61,
+  "messagesSelected": 29,
+  "omittedMessages": 32,
+  "selectedContentChars": 30804,
+  "selectedBudgetChars": 31152,
+  "firstSelectedIndex": 32,
+  "lastSelectedIndex": 60,
+  "latestMessageTruncated": false
+}
+```
+
+输入上限可在不请求模型的条件下验证：
+
+```js
+app.sendMessage('字'.repeat(4001));
+```
+
+预期只出现“问题太长，请控制在 4000 字以内”的 toast，不发请求、不加入对话、不消耗 token。`__BILI_VIDEO_CHAT_APP__` 是供深入调试的私有实例；普通自动化优先用 `BiliVideoChat` 桥接方法。查看真实请求时使用 Network 的 `/chat/completions`，不要把包含 API Key 的请求头或完整画面公开分享。
 
 ## 修改前检查清单
 
