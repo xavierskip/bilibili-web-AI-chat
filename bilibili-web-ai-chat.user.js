@@ -1797,7 +1797,6 @@
       height: 100%;
       overflow: hidden;
       border: 1px solid #e3e5e7;
-      border-radius: 8px;
       background: #fff;
       color: #18191c;
       box-shadow: 0 2px 12px rgba(24, 25, 28, .05);
