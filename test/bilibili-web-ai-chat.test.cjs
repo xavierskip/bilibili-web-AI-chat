@@ -97,6 +97,7 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(source.includes('id="token-usage"'));
   assert.ok(source.includes('class="composer-usage"'));
   assert.ok(!source.includes('class="message-usage"'));
+  assert.ok(!source.includes('followUpFallbackRemaining'));
   assert.ok(!source.includes('.slice(0, 500)'));
   assert.ok(source.includes('function pickVideoDescription(stateDescription, domDescription)'));
   assert.ok(source.includes('descriptionSource'));
@@ -535,11 +536,58 @@ test('后续问题支持对象格式、去重、宽松解析与默认兜底', ()
   const fallback = core.parseAssistantResponse('模型忘记输出建议标记。');
   assert.equal(fallback.content, '模型忘记输出建议标记。');
   assert.equal(fallback.suggestions.length, 3);
-  assert.deepEqual(plain(fallback.suggestions), plain(core.DEFAULT_FOLLOW_UP_SUGGESTIONS));
+  assert.ok(core.DEFAULT_FOLLOW_UP_SUGGESTIONS.length >= 3);
+  assert.equal(
+    new Set(core.DEFAULT_FOLLOW_UP_SUGGESTIONS).size,
+    core.DEFAULT_FOLLOW_UP_SUGGESTIONS.length,
+  );
+  assert.deepEqual(
+    plain(fallback.suggestions),
+    plain(core.DEFAULT_FOLLOW_UP_SUGGESTIONS.slice(0, 3)),
+  );
+
+  let randomState = 123456789;
+  const random = () => {
+    randomState = (1664525 * randomState + 1013904223) >>> 0;
+    return randomState / 4294967296;
+  };
+  const firstBatch = core.selectFallbackFollowUpBatch([], { random });
+  assert.equal(firstBatch.length, 3);
+  const secondBatch = core.selectFallbackFollowUpBatch(firstBatch, { random });
+  assert.equal(secondBatch.length, 3);
+  assert.equal(
+    firstBatch.filter((item) => secondBatch.includes(item)).length,
+    0,
+  );
+  const thirdBatch = core.selectFallbackFollowUpBatch(secondBatch, { random });
+  assert.equal(thirdBatch.length, 3);
+  assert.equal(
+    secondBatch.filter((item) => thirdBatch.includes(item)).length,
+    0,
+  );
+  if (core.DEFAULT_FOLLOW_UP_SUGGESTIONS.length === 6) {
+    assert.deepEqual(
+      [...new Set([...firstBatch, ...secondBatch])].sort(),
+      [...core.DEFAULT_FOLLOW_UP_SUGGESTIONS].sort(),
+    );
+    assert.ok(thirdBatch.every((item) => firstBatch.includes(item)));
+  }
 
   const single = core.ensureFollowUpSuggestions(['只有一个问题']);
-  assert.equal(single.length, 3);
-  assert.equal(single[0], '只有一个问题');
+  assert.deepEqual(plain(single), ['只有一个问题']);
+
+  let fallbackCalls = 0;
+  const singleFromModel = core.parseAssistantResponse(
+    '正文\n<!-- follow-ups: ["只保留这一条"] -->',
+    {
+      getFallbackSuggestions: () => {
+        fallbackCalls += 1;
+        return ['不应使用的默认问题'];
+      },
+    },
+  );
+  assert.deepEqual(plain(singleFromModel.suggestions), ['只保留这一条']);
+  assert.equal(fallbackCalls, 0);
 
   const disabled = core.parseAssistantResponse(
     '正文\n<!-- follow-ups: ["不应保留"] -->',

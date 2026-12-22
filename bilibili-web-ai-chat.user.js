@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.12.2
+// @version      0.12.6
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @icon         https://static.hdslb.com/mobile/img/512.png
@@ -23,7 +23,7 @@
   'use strict';
 
   // 软件版本由发布流程维护，必须与 package.json 和油猴头保持一致，不属于用户可调参数。
-  const APP_VERSION = '0.12.2';
+  const APP_VERSION = '0.12.6';
 
   // ---------- 脚本级可调参数 ----------
   // 以下常量由整个用户脚本共享，但不是挂在 window 上的全局变量。
@@ -110,10 +110,20 @@
       models: [],
     },
   ];
+  // 模型未返回任何有效后续问题时使用的兜底问题池；只要模型给出至少一条有效建议就不使用默认项。
+  // 编写原则：
+  // - 必须适用于任意视频，不预设具体事实，避免诱导模型编造内容；
+  // - 覆盖总结、时间定位、回看建议、例子与证据、概念解释、前后关系等通用追问意图；
+  // - 每条使用自然、简短的中文问句，不超过 30 字，语义互不重复；
+  // - 保持数组内文本唯一；可按实际需要增删。兜底时优先避开上一条助手消息里出现过的默认问题，
+  //   再随机选取；默认池至少应保留两倍于单次展示数量的条目，才能完全避免相邻两批重复。
   const DEFAULT_FOLLOW_UP_SUGGESTIONS = [
     '视频里哪一部分最值得优先观看？',
     '这些观点之间有什么联系？',
     '这个视频还有哪些值得注意的细节？',
+    '哪些片段最适合回到原视频重点观看？',
+    '有哪些需要进一步解释？',
+    '还有哪些值得补充说明？',
   ];
   const BASE_SYSTEM_PROMPT = `你是“问视频”助手，帮助用户理解和检索当前 B 站视频的内容。
 
@@ -578,17 +588,59 @@
     return result;
   }
 
-  function ensureFollowUpSuggestions(suggestions, maxOptions = MAX_FOLLOW_UP_OPTIONS) {
-    const normalized = normalizeFollowUpSuggestions(suggestions, maxOptions);
-    if (normalized.length >= 2) return normalized;
-    return normalizeFollowUpSuggestions(
-      [...normalized, ...DEFAULT_FOLLOW_UP_SUGGESTIONS],
-      Math.min(maxOptions, Math.max(2, normalized.length + DEFAULT_FOLLOW_UP_SUGGESTIONS.length)),
+  function shuffleFallbackFollowUps(values, random = Math.random) {
+    const shuffled = [...values];
+    const rng = typeof random === 'function' ? random : Math.random;
+    for (let index = shuffled.length - 1; index > 0; index -= 1) {
+      const target = Math.floor(Math.max(0, Math.min(0.999999999, Number(rng()) || 0)) * (index + 1));
+      [shuffled[index], shuffled[target]] = [shuffled[target], shuffled[index]];
+    }
+    return shuffled;
+  }
+
+  function selectFallbackFollowUpBatch(previousSuggestions = [], options = {}) {
+    const maxOptions =
+      Number.isFinite(options.maxOptions) && options.maxOptions > 0
+        ? Math.trunc(options.maxOptions)
+        : MAX_FOLLOW_UP_OPTIONS;
+    const pool = [...new Set(DEFAULT_FOLLOW_UP_SUGGESTIONS)];
+    const poolSet = new Set(pool);
+    const blocked = new Set(
+      Array.isArray(previousSuggestions)
+        ? previousSuggestions.filter((item) => typeof item === 'string' && poolSet.has(item))
+        : [],
     );
+    const fresh = shuffleFallbackFollowUps(
+      pool.filter((item) => !blocked.has(item)),
+      options.random,
+    );
+    const repeats = shuffleFallbackFollowUps(
+      pool.filter((item) => blocked.has(item)),
+      options.random,
+    );
+    return [...fresh, ...repeats].slice(0, maxOptions);
+  }
+
+  function ensureFollowUpSuggestions(
+    suggestions,
+    maxOptions = MAX_FOLLOW_UP_OPTIONS,
+    fallbackSource = DEFAULT_FOLLOW_UP_SUGGESTIONS,
+  ) {
+    const normalized = normalizeFollowUpSuggestions(suggestions, maxOptions);
+    if (normalized.length > 0) return normalized;
+    const fallback =
+      typeof fallbackSource === 'function'
+        ? fallbackSource(maxOptions)
+        : fallbackSource;
+    return normalizeFollowUpSuggestions(fallback, maxOptions);
   }
 
   function parseAssistantResponse(rawText, options = {}) {
     const includeSuggestions = options.includeSuggestions !== false;
+    const fallbackSource =
+      typeof options.getFallbackSuggestions === 'function'
+        ? options.getFallbackSuggestions
+        : options.fallbackSuggestions || DEFAULT_FOLLOW_UP_SUGGESTIONS;
     let content = String(rawText == null ? '' : rawText).replace(/\r\n?/g, '\n').trim();
     let payload = null;
     const commentMarker = /<!--\s*(?:bili-video-chat:)?follow-ups\s*:\s*([\s\S]*?)\s*-->/i;
@@ -649,7 +701,9 @@
 
     return {
       content: content.trim(),
-      suggestions: includeSuggestions ? ensureFollowUpSuggestions(parsedSuggestions) : [],
+      suggestions: includeSuggestions && content.trim()
+        ? ensureFollowUpSuggestions(parsedSuggestions, MAX_FOLLOW_UP_OPTIONS, fallbackSource)
+        : [],
     };
   }
 
@@ -3986,6 +4040,21 @@
       return trimMessagesForStorage(saved.messages || []);
     }
 
+    getRecentDefaultFollowUps() {
+      const pool = new Set(DEFAULT_FOLLOW_UP_SUGGESTIONS);
+      for (let index = this.state.messages.length - 1; index >= 0; index -= 1) {
+        const message = this.state.messages[index];
+        if (message.role !== 'assistant' || !Array.isArray(message.suggestions)) continue;
+        const matched = message.suggestions.filter((item) => pool.has(item));
+        if (matched.length) return matched;
+      }
+      return [];
+    }
+
+    takeFallbackFollowUps() {
+      return selectFallbackFollowUpBatch(this.getRecentDefaultFollowUps());
+    }
+
     persistConversation() {
       if (!this.state.pageKey) return;
       storageSetJson(this.getConversationStorageKey(), {
@@ -4187,7 +4256,10 @@
         const rawAnswer = await client.chat(requestMessages, { signal: controller.signal });
         const usage = client.lastUsage;
         if (this.state.pageKey !== pageKey || this.state.controller !== controller) return;
-        const parsed = parseAssistantResponse(rawAnswer, { includeSuggestions: followUpsEnabled });
+        const parsed = parseAssistantResponse(rawAnswer, {
+          includeSuggestions: followUpsEnabled,
+          getFallbackSuggestions: () => (followUpsEnabled ? this.takeFallbackFollowUps() : []),
+        });
         if (!parsed.content) throw new Error('模型服务没有返回有效回答，请稍后重试。');
         const assistantMessage = {
           role: 'assistant',
@@ -4887,6 +4959,8 @@
     pickBilibiliSubtitleTrack,
     pickVideoDescription,
     selectHistoryWindow,
+    selectFallbackFollowUpBatch,
+    shuffleFallbackFollowUps,
     renderInlineMarkdown,
     renderRichText,
     sanitizeMessages,
