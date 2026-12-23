@@ -66,6 +66,7 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(!source.includes('smartScrollEnabled'));
   assert.ok(source.includes('ensurePanelInViewport('));
   assert.ok(source.includes("scrollMode: 'bottom'"));
+  assert.ok(source.includes("{ scrollMode: 'absolute', scrollTop: 0, focusSelector }"));
   assert.ok(source.includes('applyScrollMode('));
   assert.ok(source.includes('responseScrollAnchor'));
   assert.ok(source.includes('data-message-index='));
@@ -83,6 +84,42 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(!source.includes('⌄'));
   assert.ok(source.includes('字幕已就绪，可以开始提问'));
   assert.ok(source.includes('回答里的时间戳可以点击，会直接跳转到视频对应位置。'));
+  assert.ok(source.includes('const MAX_CUSTOM_PROMPTS = 3;'));
+  assert.ok(source.includes('const MAX_CUSTOM_PROMPT_LENGTH = 40;'));
+  assert.ok(source.includes("customPrompts: 'bili-video-chat.custom-prompts.v1'"));
+  assert.ok(source.includes('const INITIAL_TIPS = ['));
+  assert.ok(source.includes('class="custom-prompt-section"'));
+  assert.ok(source.includes('data-action="open-custom-prompt"'));
+  assert.ok(source.includes('data-action="remove-custom-prompt"'));
+  assert.ok(source.includes('id="custom-prompt-form"'));
+  assert.ok(source.includes('class="custom-prompt-inline-actions"'));
+  assert.ok(source.includes('maxlength="${MAX_CUSTOM_PROMPT_LENGTH}"'));
+  assert.ok(source.includes('placeholder="输入问题（最多 ${MAX_CUSTOM_PROMPT_LENGTH} 字）"'));
+  assert.ok(source.includes('plus: `<svg'));
+  assert.ok(source.includes('title="添加自定义问题">${ICONS.plus}</button>'));
+  assert.ok(source.includes('class="empty-state empty-state--ready"'));
+  assert.ok(source.includes('class="empty-anchor"'));
+  assert.ok(source.includes('class="empty-main"'));
+  assert.ok(source.includes('scrollbar-gutter: stable;'));
+  assert.ok(source.includes('class="custom-prompt-open"'));
+  assert.ok(source.includes('class="custom-prompt-text"'));
+  assert.ok(source.includes('class="custom-prompt-open-spacer"'));
+  assert.ok(source.includes('.custom-prompt-item:hover .custom-prompt-open'));
+  assert.ok(source.includes('.custom-prompt-item:has(.custom-prompt-remove:hover) .custom-prompt-text'));
+  assert.ok(!source.includes('.custom-prompt-item:hover::after'));
+  assert.ok(source.includes('text-decoration-line: underline;'));
+  assert.ok(source.includes('text-decoration-style: dashed;'));
+  assert.ok(source.includes('text-underline-offset: 4px;'));
+  assert.ok(!source.includes('.custom-prompt-item:hover .custom-prompt-remove'));
+  assert.ok(!source.includes('.custom-prompt-item:focus-within .custom-prompt-remove'));
+  assert.ok(!source.includes('.custom-prompt-item:hover {'));
+  assert.ok(source.includes('padding: 6px 30px;'));
+  assert.ok(source.includes('text-align: center;'));
+  assert.ok(!source.includes('custom-prompt-heading'));
+  assert.ok(!source.includes('custom-prompt-count'));
+  assert.ok(!source.includes('custom-prompt-counter'));
+  assert.ok(!source.includes('border-top: 1px dashed #e7eaed'));
+  assert.ok(!source.includes('title="添加自定义问题">+</button>'));
   assert.ok(source.includes('class="settings-version"'));
   assert.ok(source.includes('class="settings-footer"'));
   assert.ok(source.includes('class="settings-feedback-link"'));
@@ -151,12 +188,8 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(
     source.includes('当前没有可用字幕。请确认已登录 B 站，且当前视频拥有字幕。'),
   );
-  assert.ok(
-    source.includes('需要登录 B 站，同时当前视频拥有字幕。'),
-  );
-  assert.ok(
-    source.includes('将自动读取当前视频的字幕，请先确认已登录 B 站且视频带有字幕。'),
-  );
+  assert.ok(source.includes('需要登录 B 站，请检查当前视频是否拥有字幕。'));
+  assert.ok(source.includes('将自动读取当前视频的字幕，请确认登录状态且视频拥有字幕。'));
   assert.ok(!source.includes("danmaku.style.setProperty('display'"));
   assert.ok(!clipboardSource.includes('BiliVideoChat'));
   assert.ok(!clipboardSource.includes('__BILI_SUBTITLE_FOR_CHAT__'));
@@ -314,6 +347,51 @@ test('主题颜色亮度和 B 站主题 CSS 链接可被正确识别', () => {
   );
   assert.equal(core.detectPageTheme(makeDoc('', '#101011'), fakeWindow), 'dark');
   assert.equal(core.detectPageTheme(makeDoc('', '#FFFFFF'), fakeWindow), 'light');
+});
+
+test('初始页 tips 保持唯一，并在重新展示时避开上一条', () => {
+  assert.equal(core.INITIAL_TIPS.length, 5);
+  assert.equal(new Set(core.INITIAL_TIPS).size, core.INITIAL_TIPS.length);
+  assert.ok(core.INITIAL_TIPS.every((tip) => tip.length > 0 && tip.length <= 60));
+  assert.ok(core.INITIAL_TIPS.includes('回答里的时间戳可以点击，会直接跳转到视频对应位置。'));
+
+  for (let previous = 0; previous < core.INITIAL_TIPS.length; previous += 1) {
+    for (const sample of [0, 0.01, 0.5, 0.999999]) {
+      const next = core.pickInitialTipIndex(
+        core.INITIAL_TIPS.length,
+        previous,
+        () => sample,
+      );
+      assert.ok(next >= 0 && next < core.INITIAL_TIPS.length);
+      assert.notEqual(next, previous);
+    }
+  }
+  assert.equal(core.pickInitialTipIndex(0, -1, () => 0), -1);
+  assert.equal(core.pickInitialTipIndex(1, 0, () => 0.75), 0);
+});
+
+test('自定义初始问题严格限制数量、长度、空白与重复项', () => {
+  assert.equal(core.MAX_CUSTOM_PROMPTS, 3);
+  assert.equal(core.MAX_CUSTOM_PROMPT_LENGTH, 40);
+
+  const longPrompt = `  请${'详细'.repeat(30)}  `;
+  const normalized = plain(
+    core.normalizeCustomPrompts([
+      '  总结视频  ',
+      '总结视频',
+      '这个视频\n最核心的观点是什么？',
+      longPrompt,
+      '第四个小问题',
+      '第五条也不应保留',
+    ]),
+  );
+  assert.equal(normalized.length, 3);
+  assert.equal(normalized[0], '总结视频');
+  assert.equal(normalized[1], '这个视频 最核心的观点是什么？');
+  assert.equal(normalized[2].length, 40);
+  assert.ok(normalized[2].startsWith('请详细'));
+  assert.deepEqual(plain(core.normalizeCustomPrompts('not-an-array')), []);
+  assert.deepEqual(plain(core.normalizeCustomPrompts(['', '   ', '\n'])), []);
 });
 
 test('系统提示词包含规则、视频信息和带时间戳字幕', () => {

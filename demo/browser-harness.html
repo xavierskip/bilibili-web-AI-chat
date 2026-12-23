@@ -487,9 +487,20 @@
         let subtitleTrigger = root.querySelector('.empty-subtitle-trigger');
         const subtitleTriggerStyle = getComputedStyle(subtitleTrigger);
         check('语言入口无箭头、无圆角并使用虚线下划线和紧凑左右留白', subtitleTrigger?.textContent === '中文（自动生成）' && subtitleTriggerStyle.borderBottomStyle === 'dashed' && subtitleTriggerStyle.borderRadius === '0px' && Math.abs(parseFloat(subtitleTriggerStyle.paddingLeft) - 3) < 0.5 && Math.abs(parseFloat(subtitleTriggerStyle.paddingRight) - 3) < 0.5);
-        check('空状态标题前置当前字幕语言并保持原文案', root.querySelector('.empty-title')?.textContent.includes('中文（自动生成）') && root.querySelector('.empty-title')?.textContent.includes('字幕已就绪，可以开始提问') && root.querySelector('.empty-desc')?.textContent === '回答里的时间戳可以点击，会直接跳转到视频对应位置。');
+        const initialTip = root.querySelector('.empty-desc')?.textContent || '';
+        check('空状态标题前置当前字幕语言并展示一条非空 tips', root.querySelector('.empty-title')?.textContent.includes('中文（自动生成）') && root.querySelector('.empty-title')?.textContent.includes('字幕已就绪，可以开始提问') && initialTip.length > 0);
+        entry.click();
+        await waitFor(() => !readUi(root, host).panelOpen, 1000);
+        entry.click();
+        const reopenedEmpty = await waitFor(() => {
+          const current = readUi(root, host);
+          return current.panelOpen && current.subtitleReady && !current.subtitleLoading;
+        }, 2000);
+        const reopenedTip = root.querySelector('.empty-desc')?.textContent || '';
+        check('重新打开空对话时会更换初始 tips', Boolean(reopenedEmpty) && reopenedTip.length > 0 && reopenedTip !== initialTip, `${initialTip} -> ${reopenedTip}`);
         check('状态栏显示当前字幕语言而非条目数量', root.querySelector('.context-state.ready')?.textContent.includes('已载入中文（自动生成）字幕'));
 
+        subtitleTrigger = root.querySelector('.empty-subtitle-trigger');
         subtitleTrigger.click();
         const subtitleOptions = [...root.querySelectorAll('.empty-subtitle-option')];
         const subtitleMenu = root.querySelector('.empty-subtitle-menu');
@@ -517,6 +528,185 @@
         });
         check('界面状态更新为已载入字幕', Boolean(readyStatus), readyStatus || '未更新');
         check('空状态出现推荐问题', root.querySelectorAll('.prompt-chip').length === 3);
+        const emptyScroller = root.querySelector('.message-scroller');
+        const emptyState = root.querySelector('.empty-state--ready');
+        const emptyMain = root.querySelector('.empty-main');
+        const promptList = root.querySelector('.prompt-list');
+        const customSection = root.querySelector('.custom-prompt-section');
+        const emptyScrollerRect = emptyScroller.getBoundingClientRect();
+        const emptyMainRect = emptyMain.getBoundingClientRect();
+        const emptyMainCenter = emptyMainRect.top + emptyMainRect.height / 2;
+        const emptyScrollerCenter = emptyScrollerRect.top + emptyScrollerRect.height / 2;
+        const emptyMainTopBefore = emptyMainRect.top - emptyScrollerRect.top;
+        check(
+          '主体保持截图中的垂直居中结构，自定义区按 DOM 顺序位于其下',
+          Boolean(emptyState && emptyMain) &&
+            Math.abs(emptyMainCenter - emptyScrollerCenter) <= 1.5 &&
+            Boolean(promptList && customSection && (promptList.compareDocumentPosition(customSection) & Node.DOCUMENT_POSITION_FOLLOWING)) &&
+            getComputedStyle(customSection).borderTopStyle === 'none' &&
+            customSection.querySelector('.custom-prompt-heading') === null &&
+            customSection.querySelector('.custom-prompt-count') === null,
+          JSON.stringify({
+            mainCenterDelta: emptyMainCenter - emptyScrollerCenter,
+            sectionBorderTop: getComputedStyle(customSection).borderTopStyle,
+            followsPromptList: Boolean(promptList && customSection && (promptList.compareDocumentPosition(customSection) & Node.DOCUMENT_POSITION_FOLLOWING)),
+            hasHeading: Boolean(customSection.querySelector('.custom-prompt-heading')),
+            hasCount: Boolean(customSection.querySelector('.custom-prompt-count')),
+          }),
+        );
+        const customAdd = root.querySelector('.custom-prompt-add');
+        const customAddRect = customAdd?.getBoundingClientRect();
+        const customAddIconRect = customAdd?.querySelector('svg')?.getBoundingClientRect();
+        check(
+          '没有自定义问题时只显示一个几何居中的 SVG 加号',
+          Boolean(customAdd) &&
+            Boolean(customAdd.querySelector('svg')) &&
+            customAdd.getAttribute('aria-label') === '添加自定义问题' &&
+            customSection.textContent.trim() === '' &&
+            customAddRect &&
+            customAddIconRect &&
+            Math.abs((customAddRect.left + customAddRect.width / 2) - (customAddIconRect.left + customAddIconRect.width / 2)) <= 0.5 &&
+            Math.abs((customAddRect.top + customAddRect.height / 2) - (customAddIconRect.top + customAddIconRect.height / 2)) <= 0.5,
+        );
+        customAdd.click();
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        let customInput = root.querySelector('#custom-prompt-input');
+        const customInputRow = root.querySelector('.custom-prompt-input-row');
+        const customInlineActions = root.querySelector('.custom-prompt-inline-actions');
+        const customInputStyle = getComputedStyle(customInput);
+        const customInlineActionsStyle = getComputedStyle(customInlineActions);
+        const customInputRect = customInput.getBoundingClientRect();
+        const customInputRowRect = customInputRow.getBoundingClientRect();
+        const customInlineActionsRect = customInlineActions.getBoundingClientRect();
+        const customFormScrollerRect = root.querySelector('.message-scroller').getBoundingClientRect();
+        const inputCenterDelta =
+          customInputRect.left + customInputRect.width / 2 -
+          (customInputRowRect.left + customInputRowRect.width / 2);
+        check(
+          '自定义问题输入框占满整行并保持居中，两个按钮外挂且不参与宽度计算',
+          Boolean(customInput) &&
+            customInput.maxLength === 40 &&
+            Math.abs(customInputRect.width - customInputRowRect.width) <= 1 &&
+            Math.abs(inputCenterDelta) <= 0.5 &&
+            customInlineActionsStyle.position === 'absolute' &&
+            Math.abs(customInlineActionsRect.right - customInputRowRect.right) <= 1 &&
+            customInputStyle.borderTopWidth === '0px' &&
+            customInputStyle.borderLeftWidth === '0px' &&
+            customInputStyle.borderRightWidth === '0px' &&
+            customInputStyle.borderBottomWidth === '1px' &&
+            customInputStyle.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+            root.querySelector('#custom-prompt-counter') === null &&
+            customInputRect.bottom <= customFormScrollerRect.bottom - 1,
+          JSON.stringify({ inputWidth: customInputRect.width, rowWidth: customInputRowRect.width, inputCenterDelta, actionsPosition: customInlineActionsStyle.position }),
+        );
+        customInput.value = '问'.repeat(41);
+        customInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        check('超过 40 字时禁用添加', root.querySelector('.custom-prompt-form-button--submit')?.disabled === true);
+        root.querySelector('#custom-prompt-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        check('绕过输入框提交超长自定义问题仍会被拒绝', root.querySelectorAll('.custom-prompt-item').length === 0 && root.querySelector('#chat-toast')?.textContent.includes('不能超过 40 字') && !window.__gmStore.has('bili-video-chat.custom-prompts.v1'));
+
+        customInput = root.querySelector('#custom-prompt-input');
+        customInput.value = ' 这个视频   的核心结论是什么？ ';
+        customInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        root.querySelector('.custom-prompt-form-button--submit').click();
+        let storedCustomPrompts = JSON.parse(window.__gmStore.get('bili-video-chat.custom-prompts.v1') || '[]');
+        check('自定义问题会规范化空白并持久化', root.querySelectorAll('.custom-prompt-item').length === 1 && root.querySelector('.custom-prompt-text')?.textContent === '这个视频 的核心结论是什么？' && storedCustomPrompts.length === 1);
+        const removeButton = root.querySelector('.custom-prompt-remove');
+        const removeItem = removeButton.closest('.custom-prompt-item');
+        const removeText = removeItem.querySelector('.custom-prompt-text');
+        const removeIndicator = removeItem.querySelector('.custom-prompt-open');
+        const removeRect = removeButton.getBoundingClientRect();
+        const removeItemRect = removeItem.getBoundingClientRect();
+        const removeTextRect = removeText.getBoundingClientRect();
+        const removeIndicatorRect = removeIndicator.getBoundingClientRect();
+        const removeStyle = getComputedStyle(removeButton);
+        const removeItemStyle = getComputedStyle(removeItem);
+        const removeTextStyle = getComputedStyle(removeText);
+        const removeIndicatorStyle = getComputedStyle(removeIndicator);
+        const indicatorTextGap = removeTextRect.left - removeIndicatorRect.right;
+        const textCenterDelta =
+          removeTextRect.left + removeTextRect.width / 2 - (removeItemRect.left + removeItemRect.width / 2);
+        check(
+          '自定义问题文字居中，左侧箭头紧邻文字且默认隐藏，右侧删除按钮始终显示',
+          removeTextStyle.textAlign === 'center' &&
+            removeTextStyle.textDecorationLine === 'underline' &&
+            removeTextStyle.textDecorationStyle === 'dashed' &&
+            removeTextStyle.textUnderlineOffset === '4px' &&
+            Math.abs(textCenterDelta) <= 1 &&
+            indicatorTextGap >= 3 &&
+            indicatorTextGap <= 7 &&
+            removeItemStyle.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+            removeIndicatorStyle.opacity === '0' &&
+            removeStyle.opacity === '1' &&
+            removeStyle.visibility === 'visible' &&
+            removeStyle.pointerEvents === 'auto' &&
+            Math.abs(removeRect.width - removeRect.height) <= 0.5 &&
+            Math.abs(parseFloat(removeStyle.borderRadius) - parseFloat(removeItemStyle.borderRadius)) <= 0.5,
+          JSON.stringify({
+            textAlign: removeTextStyle.textAlign,
+            textCenterDelta,
+            indicatorTextGap,
+            opacity: removeStyle.opacity,
+            visibility: removeStyle.visibility,
+            removeRadius: removeStyle.borderRadius,
+            itemRadius: removeItemStyle.borderRadius,
+            itemBackground: removeItemStyle.backgroundColor,
+            indicatorOpacity: removeIndicatorStyle.opacity,
+          }),
+        );
+
+        for (const question of ['作者是如何解释这个问题的？', '最后有哪些值得注意的提醒？']) {
+          root.querySelector('.custom-prompt-add').click();
+          const input = root.querySelector('#custom-prompt-input');
+          input.value = question;
+          input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          root.querySelector('.custom-prompt-form-button--submit').click();
+        }
+        storedCustomPrompts = JSON.parse(window.__gmStore.get('bili-video-chat.custom-prompts.v1') || '[]');
+        const customItems = [...root.querySelectorAll('.custom-prompt-item')];
+        const customPromptList = root.querySelector('.custom-prompt-list');
+        const customRowsVertical =
+          customItems.length === 3 &&
+          getComputedStyle(customPromptList).flexDirection === 'column' &&
+          customItems.every((item, index) =>
+            index === 0 || item.getBoundingClientRect().top >= customItems[index - 1].getBoundingClientRect().bottom - 1,
+          );
+        check(
+          '自定义问题竖向逐行排列，达到 3 个后不再显示加号',
+          customRowsVertical &&
+            customItems.every((item) => Math.abs(item.getBoundingClientRect().width - customPromptList.getBoundingClientRect().width) <= 1) &&
+            root.querySelector('.custom-prompt-add') === null &&
+            root.querySelector('#custom-prompt-form') === null &&
+            storedCustomPrompts.length === 3,
+        );
+        const emptyMainAfter = root.querySelector('.empty-main');
+        const emptyScrollerAfter = root.querySelector('.message-scroller');
+        const promptListAfter = root.querySelector('.prompt-list');
+        const customSectionAfter = root.querySelector('.custom-prompt-section');
+        const emptyScrollerAfterRect = emptyScrollerAfter.getBoundingClientRect();
+        const emptyMainAfterRect = emptyMainAfter.getBoundingClientRect();
+        const promptListAfterRect = promptListAfter.getBoundingClientRect();
+        const customSectionAfterRect = customSectionAfter.getBoundingClientRect();
+        const emptyMainTopAfter = emptyMainAfterRect.top - emptyScrollerAfterRect.top;
+        check(
+          '新增自定义问题后主体位置不变，自定义列表继续向下延伸',
+          Math.abs(emptyMainTopAfter - emptyMainTopBefore) <= 1 &&
+            customSectionAfterRect.top >= promptListAfterRect.bottom,
+          JSON.stringify({
+            mainTopBefore: emptyMainTopBefore,
+            mainTopAfter: emptyMainTopAfter,
+            promptBottom: promptListAfterRect.bottom,
+            customTop: customSectionAfterRect.top,
+          }),
+        );
+
+        root.querySelectorAll('.custom-prompt-remove')[1].click();
+        storedCustomPrompts = JSON.parse(window.__gmStore.get('bili-video-chat.custom-prompts.v1') || '[]');
+        check('删除自定义问题后重新显示 SVG 加号并同步存储', root.querySelectorAll('.custom-prompt-item').length === 2 && Boolean(root.querySelector('.custom-prompt-add svg')) && storedCustomPrompts.length === 2);
+        while (root.querySelector('.custom-prompt-remove')) {
+          root.querySelector('.custom-prompt-remove').click();
+        }
+        check('全部删除后只恢复一个 SVG 加号入口', root.querySelectorAll('.custom-prompt-item').length === 0 && Boolean(root.querySelector('.custom-prompt-add svg')) && root.querySelector('.custom-prompt-section')?.textContent.trim() === '' && JSON.parse(window.__gmStore.get('bili-video-chat.custom-prompts.v1') || '[]').length === 0);
 
         root.querySelector('[data-action="settings"]').click();
         root.querySelector('#setting-preferred-subtitle-language').value = 'en';
@@ -907,6 +1097,8 @@
           JSON.stringify({
             screen: playerContainer.dataset.screen,
             panelOpen: readUi(root, host).panelOpen,
+            wideExitOpened: Boolean(wideExitOpened),
+            assistants: root.querySelectorAll('.message-row.assistant').length,
             scrollTop: wideScroller?.scrollTop,
             scrollMax: wideScrollMax,
           }),

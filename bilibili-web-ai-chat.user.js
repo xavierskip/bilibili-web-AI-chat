@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.12.7
+// @version      0.13.0
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @icon         https://static.hdslb.com/mobile/img/512.png
@@ -23,7 +23,7 @@
   'use strict';
 
   // 软件版本由发布流程维护，必须与 package.json 和油猴头保持一致，不属于用户可调参数。
-  const APP_VERSION = '0.12.7';
+  const APP_VERSION = '0.13.0';
 
   // ---------- 脚本级可调参数 ----------
   // 以下常量由整个用户脚本共享，但不是挂在 window 上的全局变量。
@@ -42,6 +42,9 @@
   const REQUEST_TIMEOUT_MS = 120000;
   // 单条用户输入最多允许发送的字符数；用于发送前校验、输入框 maxlength 和字数提示。
   const MAX_USER_INPUT = 4000;
+  // 初始页自定义快捷问题的严格上限：数量与单条字符数都保持克制，避免挤占对话空间。
+  const MAX_CUSTOM_PROMPTS = 3;
+  const MAX_CUSTOM_PROMPT_LENGTH = 40;
   // 每轮回答最多接受并展示的后续问题数量；它们复用同一次模型请求，不会额外发起请求。
   const MAX_FOLLOW_UP_OPTIONS = 3;
   // 进入 system “字幕资料”的字符预算。计数包含每条的时间戳、空格和换行，
@@ -69,6 +72,7 @@
     settings: 'bili-video-chat.settings.v1',
     conversationPrefix: 'bili-video-chat.conversation.v1:',
     subtitleTrackPrefix: 'bili-video-chat.subtitle-track.v1:',
+    customPrompts: 'bili-video-chat.custom-prompts.v1',
   };
   const SUBTITLE_LANGUAGE_ALIASES = {
     zh: ['zh', 'chinese', '中文', '中', '汉语', '普通话'],
@@ -125,6 +129,14 @@
     '有哪些需要进一步解释？',
     '还有哪些值得补充说明？',
   ];
+  // 空对话页每次只随机展示一条，重新打开时避开上一条；内容保持简短、通用且不预设视频事实。
+  const INITIAL_TIPS = [
+    '回答里的时间戳可以点击，会直接跳转到视频对应位置。',
+    '点击回答下方的后续问题，继续追问。',
+    '点击时间戳帮助你回到原视频核实。',
+    '对话开始前可切换字幕轨，开始后需清空对话才能更改。',
+    '可以在下方添加自定义快捷提问',
+  ];
   const BASE_SYSTEM_PROMPT = `你是“问视频”助手，帮助用户理解和检索当前 B 站视频的内容。
 
 你的首要目标是把用户的问题定位到字幕中的具体时间点，让用户可以直接跳转观看。
@@ -149,6 +161,46 @@
 
   function toPromptSingleLine(value) {
     return cleanText(value).replace(/\s+/g, ' ');
+  }
+
+  function pickInitialTipIndex(
+    tipCount,
+    previousIndex = -1,
+    random = Math.random,
+  ) {
+    const count = Math.max(0, Math.floor(Number(tipCount) || 0));
+    if (count === 0) return -1;
+    if (count === 1) return 0;
+    const rawSample = Number(random());
+    const sample = Number.isFinite(rawSample)
+      ? Math.max(0, Math.min(0.999999999, rawSample))
+      : 0;
+    const normalizedPrevious =
+      Number.isInteger(previousIndex) && previousIndex >= 0 && previousIndex < count
+        ? previousIndex
+        : -1;
+    if (normalizedPrevious < 0) return Math.floor(sample * count);
+    const offset = 1 + Math.floor(sample * (count - 1));
+    return (normalizedPrevious + offset) % count;
+  }
+
+  function normalizeCustomPrompts(
+    values,
+    maxCount = MAX_CUSTOM_PROMPTS,
+    maxLength = MAX_CUSTOM_PROMPT_LENGTH,
+  ) {
+    if (!Array.isArray(values)) return [];
+    const countLimit = Math.max(0, Math.floor(Number(maxCount) || 0));
+    const lengthLimit = Math.max(0, Math.floor(Number(maxLength) || 0));
+    if (!countLimit || !lengthLimit) return [];
+    const normalized = [];
+    for (const value of values) {
+      const text = toPromptSingleLine(value).slice(0, lengthLimit).trim();
+      if (!text || normalized.includes(text)) continue;
+      normalized.push(text);
+      if (normalized.length >= countLimit) break;
+    }
+    return normalized;
   }
 
   function escapePromptData(value) {
@@ -1698,6 +1750,10 @@
     };
   }
 
+  function loadCustomPrompts() {
+    return normalizeCustomPrompts(storageGetJson(STORAGE_KEYS.customPrompts, []));
+  }
+
   function trimMessagesForStorage(messages) {
     const sanitized = sanitizeMessages(messages);
     return sanitized.slice(-MAX_STORED_MESSAGES);
@@ -2005,6 +2061,10 @@
     .icon-button:focus-visible,
     .send-button:focus-visible,
     .prompt-chip:focus-visible,
+    .custom-prompt-add:focus-visible,
+    .custom-prompt-chip:focus-visible,
+    .custom-prompt-remove:focus-visible,
+    .custom-prompt-form-button:focus-visible,
     .primary-button:focus-visible,
     .secondary-button:focus-visible,
     .timestamp-chip:focus-visible {
@@ -2022,6 +2082,7 @@
       overflow-x: hidden;
       overflow-y: auto;
       overscroll-behavior: contain;
+      scrollbar-gutter: stable;
       background: #fff;
       scrollbar-color: #d7dade transparent;
       scrollbar-width: thin;
@@ -2241,16 +2302,36 @@
       align-items: center;
       justify-content: center;
       min-height: 100%;
-      padding: 24px 22px 28px;
+      padding: 16px;
       text-align: center;
+    }
+    .empty-state--ready {
+      position: relative;
+      display: block;
+      height: 100%;
+      padding: 0;
+    }
+    .empty-anchor {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: calc(100% - 32px);
+      transform: translate(-50%, -50%);
+    }
+    .empty-main {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-width: 0;
+      max-width: 100%;
     }
     .empty-icon {
       display: grid;
       place-items: center;
-      width: 48px;
-      height: 48px;
-      margin-bottom: 12px;
-      border-radius: 16px;
+      width: 36px;
+      height: 36px;
+      margin-bottom: 6px;
+      border-radius: 14px;
       color: #009fe0;
       background: linear-gradient(145deg, #e9f8fe, #f0f1ff);
     }
@@ -2259,10 +2340,11 @@
       color: #24262a;
       font-size: 15px;
       font-weight: 650;
+      line-height: 1.45;
     }
     .empty-desc {
       max-width: 300px;
-      margin: 5px 0 15px;
+      margin: 3px 0 8px;
       color: #7b8189;
       font-size: 12px;
       line-height: 1.65;
@@ -2318,7 +2400,7 @@
       max-width: 300px;
     }
     .prompt-chip {
-      padding: 6px 10px;
+      padding: 5px 9px;
       border: 1px solid #e5e8eb;
       border-radius: 99px;
       background: #fff;
@@ -2332,6 +2414,194 @@
       border-color: #9bdcf4;
       color: #008acd;
       background: #f5fcff;
+    }
+    .custom-prompt-section {
+      position: absolute;
+      top: 100%;
+      left: 50%;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+      width: 100%;
+      max-width: 300px;
+      margin-top: 8px;
+      transform: translateX(-50%);
+    }
+    .custom-prompt-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      width: 100%;
+    }
+    .custom-prompt-item {
+      position: relative;
+      display: flex;
+      align-items: center;
+      width: 100%;
+      min-width: 0;
+      border-radius: 7px;
+    }
+    .custom-prompt-chip {
+      display: flex;
+      flex: 1 1 auto;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      min-width: 0;
+      padding: 6px 30px;
+      overflow: hidden;
+      border: 0;
+      background: transparent;
+      color: #50565e;
+      font-size: 12px;
+      line-height: 1.4;
+      cursor: pointer;
+      transition: color .15s ease;
+    }
+    .custom-prompt-chip:hover {
+      color: #008acd;
+    }
+    .custom-prompt-open,
+    .custom-prompt-open-spacer {
+      flex: 0 0 12px;
+      width: 12px;
+    }
+    .custom-prompt-open {
+      color: #a0a6ad;
+      font-size: 13px;
+      line-height: 1;
+      text-align: center;
+      opacity: 0;
+      transition: opacity .15s ease;
+    }
+    .custom-prompt-item:hover .custom-prompt-open {
+      opacity: 1;
+    }
+    .custom-prompt-text {
+      min-width: 0;
+      overflow: hidden;
+      text-align: center;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-decoration-line: underline;
+      text-decoration-style: dashed; /* 虚线；若要圆点状则用 dotted */
+      text-underline-offset: 4px;     /* 虚线与文字之间的垂直距离（非常实用） */
+    }
+    .custom-prompt-item:has(.custom-prompt-remove:hover) .custom-prompt-text {
+      text-decoration: line-through;
+    }
+    .custom-prompt-remove {
+      position: absolute;
+      top: 50%;
+      right: 2px;
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: #a0a6ad;
+      font-size: 14px;
+      line-height: 1;
+      cursor: pointer;
+      transform: translateY(-50%);
+      transition: color .15s ease, background-color .15s ease;
+    }
+    .custom-prompt-remove:hover {
+      color: #e5484d;
+      background: #fff1f0;
+    }
+    .custom-prompt-add {
+      display: grid;
+      place-items: center;
+      align-self: center;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
+      color: #858b93;
+      font-size: 20px;
+      font-weight: 300;
+      line-height: 1;
+      cursor: pointer;
+      transition: color .15s ease, background-color .15s ease;
+    }
+    .custom-prompt-add:hover {
+      background: #f1f4f6;
+      color: #008acd;
+    }
+    .custom-prompt-add svg {
+      display: block;
+    }
+    .custom-prompt-form {
+      width: 100%;
+    }
+    .custom-prompt-input-row {
+      position: relative;
+      width: 100%;
+    }
+    .custom-prompt-input {
+      display: block;
+      width: 100%;
+      height: 30px;
+      margin: 0 auto;
+      padding: 0 64px 0 2px;
+      border: 0;
+      border-bottom: 1px solid #d8dde1;
+      border-radius: 0;
+      background: transparent;
+      color: #24262a;
+      font-size: 12px;
+      outline: none;
+      transition: border-color .15s ease;
+    }
+    .custom-prompt-input::placeholder {
+      color: #a0a6ad;
+    }
+    .custom-prompt-input:focus {
+      border-bottom-color: #25b4e5;
+    }
+    .custom-prompt-inline-actions {
+      position: absolute;
+      top: 50%;
+      right: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transform: translateY(-50%);
+    }
+    .custom-prompt-form-button {
+      flex: 0 0 auto;
+      padding: 4px 3px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: #858b93;
+      font-size: 11px;
+      line-height: 1.4;
+      cursor: pointer;
+      transition: color .15s ease, background-color .15s ease;
+    }
+    .custom-prompt-form-button:hover {
+      background: #f1f4f6;
+      color: #50565e;
+    }
+    .custom-prompt-form-button--submit {
+      color: #008acd;
+      font-weight: 600;
+    }
+    .custom-prompt-form-button--submit:hover {
+      background: #edf9fe;
+      color: #0079b2;
+    }
+    .custom-prompt-form-button:disabled {
+      opacity: .45;
+      cursor: not-allowed;
     }
     .error-banner {
       margin: 0 12px 8px;
@@ -2869,6 +3139,53 @@
       background: #172e38;
       color: #64d0f7;
     }
+    :host([data-theme="dark"]) .custom-prompt-open {
+      color: #7d838b;
+    }
+    :host([data-theme="dark"]) .custom-prompt-chip {
+      color: #c3c7cc;
+    }
+    :host([data-theme="dark"]) .custom-prompt-chip:hover {
+      color: #64d0f7;
+    }
+    :host([data-theme="dark"]) .custom-prompt-remove {
+      color: #7d838b;
+    }
+    :host([data-theme="dark"]) .custom-prompt-remove:hover {
+      background: #3a2425;
+      color: #ff9b95;
+    }
+    :host([data-theme="dark"]) .custom-prompt-add {
+      color: #858b93;
+    }
+    :host([data-theme="dark"]) .custom-prompt-add:hover {
+      background: #24282c;
+      color: #64d0f7;
+    }
+    :host([data-theme="dark"]) .custom-prompt-input {
+      border-bottom-color: #3a3e43;
+      color: #d8dadd;
+    }
+    :host([data-theme="dark"]) .custom-prompt-input::placeholder {
+      color: #6f757d;
+    }
+    :host([data-theme="dark"]) .custom-prompt-input:focus {
+      border-bottom-color: #3f91b0;
+    }
+    :host([data-theme="dark"]) .custom-prompt-form-button {
+      color: #858b93;
+    }
+    :host([data-theme="dark"]) .custom-prompt-form-button:hover {
+      background: #24282c;
+      color: #d2d5d9;
+    }
+    :host([data-theme="dark"]) .custom-prompt-form-button--submit {
+      color: #67c9ed;
+    }
+    :host([data-theme="dark"]) .custom-prompt-form-button--submit:hover {
+      background: #172e38;
+      color: #8dddf6;
+    }
     :host([data-theme="dark"]) .error-banner {
       border-color: #5b3431;
       background: #2a1c1b;
@@ -2997,7 +3314,6 @@
     }
     @media (max-height: 640px) {
       .message-list { gap: 12px; padding-top: 12px; }
-      .empty-state { padding-top: 14px; padding-bottom: 16px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
@@ -3018,6 +3334,9 @@
     </svg>`,
     sparkle: `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="M9.7 2.2c.2-.6 1-.6 1.2 0l1.25 3.85a2.2 2.2 0 0 0 1.45 1.45l3.85 1.25c.6.2.6 1 0 1.2l-3.85 1.25a2.2 2.2 0 0 0-1.45 1.45L10.9 16.5c-.2.6-1 .6-1.2 0l-1.25-3.85a2.2 2.2 0 0 0-1.45-1.45L3.15 9.95c-.6-.2-.6-1 0-1.2L7 7.5a2.2 2.2 0 0 0 1.45-1.45L9.7 2.2Z" fill="currentColor"/>
+    </svg>`,
+    plus: `<svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M10 4.2v11.6M4.2 10h11.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
     </svg>`,
     settings: `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="M8.2 2.6h3.6l.55 1.75c.38.14.75.32 1.09.54l1.75-.55 1.8 3.12-1.3 1.27a5.5 5.5 0 0 1 0 1.42l1.3 1.27-1.8 3.12-1.75-.55c-.34.22-.71.4-1.09.54l-.55 1.75H8.2l-.55-1.75a6 6 0 0 1-1.09-.54l-1.75.55-1.8-3.12 1.3-1.27a5.5 5.5 0 0 1 0-1.42l-1.3-1.27 1.8-3.12 1.75.55c.34-.22.71-.4 1.09-.54l.55-1.75Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
@@ -3333,6 +3652,10 @@
         wideScreenMode: isWideScreenMode(),
         pendingOpenAfterWideExit: false,
         settings: loadSettings(),
+        customPrompts: loadCustomPrompts(),
+        customPromptEditorOpen: false,
+        customPromptDraft: '',
+        initialTipIndex: pickInitialTipIndex(INITIAL_TIPS.length, -1, Math.random),
         subtitle: { ready: false, segments: [], text: '', meta: {}, receivedAt: 0 },
         videoInfo: {},
         subtitleTracks: [],
@@ -3550,10 +3873,13 @@
       this.state.subtitleLoading = false;
       this.state.subtitleError = '';
       this.state.draft = '';
+      this.state.customPromptEditorOpen = false;
+      this.state.customPromptDraft = '';
       this.state.lastError = '';
       this.state.settingsOpen = false;
       this.state.pending = false;
       this.state.pendingOpenAfterWideExit = false;
+      if (!this.state.messages.length) this.rotateInitialTip();
       this.syncPanelPlacement();
       this.render({ scrollMode: 'bottom' });
       if (this.state.panelOpen) this.loadSubtitleFromBilibili();
@@ -3752,14 +4078,17 @@
         return;
       }
       this.ensurePageKey();
+      if (!this.state.messages.length) this.rotateInitialTip();
       this.state.panelOpen = true;
       if (!this.state.settings.apiKey) this.state.settingsOpen = true;
       this.ensureEntryButton();
       this.syncPanelPlacement();
-      this.render({
-        scrollMode: 'bottom',
-        focusSelector: this.state.settingsOpen ? '#setting-api-key' : '#chat-input',
-      });
+      const focusSelector = this.state.settingsOpen ? '#setting-api-key' : '#chat-input';
+      this.render(
+        this.state.messages.length
+          ? { scrollMode: 'bottom', focusSelector }
+          : { scrollMode: 'absolute', scrollTop: 0, focusSelector },
+      );
       this.ensurePanelInViewport();
       this.loadSubtitleFromBilibili();
     }
@@ -4035,6 +4364,102 @@
       return `${STORAGE_KEYS.subtitleTrackPrefix}${pageKey}`;
     }
 
+    persistCustomPrompts() {
+      this.state.customPrompts = normalizeCustomPrompts(this.state.customPrompts);
+      storageSetJson(STORAGE_KEYS.customPrompts, this.state.customPrompts);
+    }
+
+    rotateInitialTip() {
+      this.state.initialTipIndex = pickInitialTipIndex(
+        INITIAL_TIPS.length,
+        this.state.initialTipIndex,
+        Math.random,
+      );
+    }
+
+    openCustomPromptEditor() {
+      if (this.state.customPrompts.length >= MAX_CUSTOM_PROMPTS) {
+        this.showToast(`最多只能添加 ${MAX_CUSTOM_PROMPTS} 个自定义问题`);
+        return;
+      }
+      this.state.customPromptEditorOpen = true;
+      this.state.customPromptDraft = '';
+      this.render({ focusSelector: '#custom-prompt-input' });
+    }
+
+    cancelCustomPromptEditor() {
+      this.state.customPromptEditorOpen = false;
+      this.state.customPromptDraft = '';
+      this.render({
+        scrollMode: 'absolute',
+        scrollTop: 0,
+        focusSelector: '.custom-prompt-add, #chat-input',
+      });
+    }
+
+    addCustomPrompt() {
+      const input = this.shadowRoot?.getElementById('custom-prompt-input');
+      const content = toPromptSingleLine(input ? input.value : this.state.customPromptDraft);
+      if (!content) {
+        this.showToast('请输入自定义问题');
+        if (input) input.focus();
+        return;
+      }
+      if (content.length > MAX_CUSTOM_PROMPT_LENGTH) {
+        this.showToast(`自定义问题不能超过 ${MAX_CUSTOM_PROMPT_LENGTH} 字`);
+        if (input) input.focus();
+        return;
+      }
+      const current = normalizeCustomPrompts(this.state.customPrompts);
+      if (current.length >= MAX_CUSTOM_PROMPTS) {
+        this.state.customPromptEditorOpen = false;
+        this.state.customPromptDraft = '';
+        this.render({ scrollMode: 'absolute', scrollTop: 0, focusSelector: '#chat-input' });
+        this.showToast(`最多只能添加 ${MAX_CUSTOM_PROMPTS} 个自定义问题`);
+        return;
+      }
+      const next = normalizeCustomPrompts([...current, content]);
+      if (next.length === current.length) {
+        this.showToast('这个自定义问题已经存在');
+        if (input) input.focus();
+        return;
+      }
+      this.state.customPrompts = next;
+      this.persistCustomPrompts();
+      this.state.customPromptEditorOpen = false;
+      this.state.customPromptDraft = '';
+      this.render({
+        scrollMode: 'absolute',
+        scrollTop: 0,
+        focusSelector:
+          this.state.customPrompts.length < MAX_CUSTOM_PROMPTS
+            ? '.custom-prompt-add, #chat-input'
+            : '#chat-input',
+      });
+      this.showToast('已添加自定义问题');
+    }
+
+    removeCustomPrompt(index) {
+      const targetIndex = Number(index);
+      if (
+        !Number.isInteger(targetIndex) ||
+        targetIndex < 0 ||
+        targetIndex >= this.state.customPrompts.length
+      ) {
+        return;
+      }
+      this.state.customPrompts = normalizeCustomPrompts(
+        this.state.customPrompts.filter((_prompt, promptIndex) => promptIndex !== targetIndex),
+      );
+      this.persistCustomPrompts();
+      this.render({
+        focusSelector: this.state.customPromptEditorOpen
+          ? '#custom-prompt-input'
+          : '.custom-prompt-add, #chat-input',
+      });
+      this.showToast('已删除自定义问题');
+    }
+
     loadStoredSubtitleTrackKey(pageKey = this.state.pageKey) {
       if (!pageKey) return '';
       const saved = storageGetJson(this.getSubtitleTrackStorageKey(pageKey), {});
@@ -4089,9 +4514,12 @@
       this.state.pending = false;
       this.state.messages = [];
       this.state.draft = '';
+      this.state.customPromptEditorOpen = false;
+      this.state.customPromptDraft = '';
       this.state.lastError = '';
       this.state.subtitleMenuOpen = false;
       this.state.responseScrollAnchor = null;
+      this.rotateInitialTip();
       storageDelete(this.getConversationStorageKey());
       storageDelete(this.getSubtitleTrackStorageKey());
       this.state.selectedSubtitleTrackKey = '';
@@ -4368,6 +4796,18 @@
         this.clearConversation();
         return;
       }
+      if (action === 'open-custom-prompt') {
+        this.openCustomPromptEditor();
+        return;
+      }
+      if (action === 'cancel-custom-prompt') {
+        this.cancelCustomPromptEditor();
+        return;
+      }
+      if (action === 'remove-custom-prompt') {
+        this.removeCustomPrompt(target.getAttribute('data-custom-prompt-index'));
+        return;
+      }
       if (action === 'send') {
         if (this.state.pending) {
           this.abortPending();
@@ -4415,6 +4855,18 @@
         const sendButton = this.shadowRoot?.querySelector('.send-button');
         if (sendButton && !this.state.pending) {
           sendButton.disabled = !this.state.draft.trim() || !this.state.subtitle.ready;
+        }
+        return;
+      }
+      if (target && target.id === 'custom-prompt-input') {
+        this.state.customPromptDraft = target.value;
+        const submitButton = this.shadowRoot?.querySelector(
+          '.custom-prompt-form-button--submit',
+        );
+        if (submitButton) {
+          submitButton.disabled =
+            !toPromptSingleLine(target.value) ||
+            target.value.length > MAX_CUSTOM_PROMPT_LENGTH;
         }
       }
     }
@@ -4475,6 +4927,16 @@
         this.render({ focusSelector: '.empty-subtitle-trigger' });
         return;
       }
+      if (
+        event.key === 'Escape' &&
+        target &&
+        target.id === 'custom-prompt-input' &&
+        this.state.customPromptEditorOpen
+      ) {
+        event.preventDefault();
+        this.cancelCustomPromptEditor();
+        return;
+      }
       if (!target || target.id !== 'chat-input') return;
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -4490,6 +4952,11 @@
       if (event.target && event.target.id === 'settings-form') {
         event.preventDefault();
         this.saveSettings();
+        return;
+      }
+      if (event.target && event.target.id === 'custom-prompt-form') {
+        event.preventDefault();
+        this.addCustomPrompt();
       }
     }
 
@@ -4525,6 +4992,18 @@
           if (element.id === 'chat-input' && typeof element.setSelectionRange === 'function') {
             const length = element.value.length;
             element.setSelectionRange(length, length);
+          }
+          if (element.id === 'custom-prompt-input') {
+            const currentScroller = this.shadowRoot?.querySelector('.message-scroller');
+            if (!currentScroller) return;
+            const scrollerRect = currentScroller.getBoundingClientRect();
+            const elementRect = element.getBoundingClientRect();
+            const visiblePadding = 8;
+            if (elementRect.bottom > scrollerRect.bottom - visiblePadding) {
+              currentScroller.scrollTop += elementRect.bottom - scrollerRect.bottom + visiblePadding;
+            } else if (elementRect.top < scrollerRect.top + visiblePadding) {
+              currentScroller.scrollTop -= scrollerRect.top + visiblePadding - elementRect.top;
+            }
           }
         });
       }
@@ -4687,6 +5166,54 @@
       `;
     }
 
+    renderCustomPromptSection() {
+      const prompts = this.state.customPrompts;
+      const atLimit = prompts.length >= MAX_CUSTOM_PROMPTS;
+      const editorOpen = this.state.customPromptEditorOpen && !atLimit;
+      const draft = this.state.customPromptDraft;
+      const submitDisabled =
+        !toPromptSingleLine(draft) || draft.length > MAX_CUSTOM_PROMPT_LENGTH;
+      const promptItemsHtml = prompts.length
+        ? `<div class="custom-prompt-list">
+            ${prompts
+              .map(
+                (prompt, index) => `
+                  <span class="custom-prompt-item">
+                    <button type="button" class="custom-prompt-chip" data-prompt="${escapeHtml(prompt)}" title="${escapeHtml(prompt)}">
+                      <span class="custom-prompt-open" aria-hidden="true">↗</span>
+                      <span class="custom-prompt-text">${escapeHtml(prompt)}</span>
+                      <span class="custom-prompt-open-spacer" aria-hidden="true"></span>
+                    </button>
+                    <button type="button" class="custom-prompt-remove" data-action="remove-custom-prompt" data-custom-prompt-index="${index}" aria-label="删除自定义问题：${escapeHtml(prompt)}" title="删除">×</button>
+                  </span>`,
+              )
+              .join('')}
+          </div>`
+        : '';
+      const formHtml = editorOpen
+        ? `<form id="custom-prompt-form" class="custom-prompt-form" autocomplete="off" aria-label="添加自定义问题">
+            <div class="custom-prompt-input-row">
+              <input id="custom-prompt-input" class="custom-prompt-input" type="text" maxlength="${MAX_CUSTOM_PROMPT_LENGTH}" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" value="${escapeHtml(draft)}" placeholder="输入问题（最多 ${MAX_CUSTOM_PROMPT_LENGTH} 字）" aria-label="自定义问题内容">
+              <span class="custom-prompt-inline-actions">
+                <button type="button" class="custom-prompt-form-button custom-prompt-form-button--cancel" data-action="cancel-custom-prompt">取消</button>
+                <button type="submit" class="custom-prompt-form-button custom-prompt-form-button--submit" ${submitDisabled ? 'disabled' : ''}>添加</button>
+              </span>
+            </div>
+          </form>`
+        : '';
+      const addButtonHtml =
+        !editorOpen && !atLimit
+          ? `<button type="button" class="custom-prompt-add" data-action="open-custom-prompt" aria-label="添加自定义问题" title="添加自定义问题">${ICONS.plus}</button>`
+          : '';
+      return `
+        <section class="custom-prompt-section" aria-label="自定义问题">
+          ${promptItemsHtml}
+          ${formHtml}
+          ${addButtonHtml}
+        </section>
+      `;
+    }
+
     renderEmptyState(isReady) {
       if (!isReady) {
         if (this.state.subtitleLoading) {
@@ -4731,15 +5258,24 @@
           (this.state.subtitleTracks.find((track) => track.key === this.state.selectedSubtitleTrackKey) ||
             {}).language,
       );
+      const tip =
+        INITIAL_TIPS[this.state.initialTipIndex] ||
+        INITIAL_TIPS[0] ||
+        '回答里的时间戳可以点击，会直接跳转到视频对应位置。';
       return `
-        <div class="empty-state">
-          <div class="empty-icon">${ICONS.sparkle}</div>
-          <p class="empty-title">${this.renderSubtitleTrackPicker(language)} <span>字幕已就绪，可以开始提问</span></p>
-          <p class="empty-desc">回答里的时间戳可以点击，会直接跳转到视频对应位置。</p>
-          <div class="prompt-list">
-            <button type="button" class="prompt-chip" data-prompt="请用要点总结这个视频，并标出关键时间点。">总结视频</button>
-            <button type="button" class="prompt-chip" data-prompt="这个视频最重要的 3 个观点是什么？请给出对应时间点。">提炼重点</button>
-            <button type="button" class="prompt-chip" data-prompt="请按视频的讲述顺序列出一份带时间戳的目录。">生成时间轴目录</button>
+        <div class="empty-state empty-state--ready">
+          <div class="empty-anchor">
+            <div class="empty-main">
+              <div class="empty-icon">${ICONS.sparkle}</div>
+              <p class="empty-title">${this.renderSubtitleTrackPicker(language)} <span>字幕已就绪，可以开始提问</span></p>
+              <p class="empty-desc">${escapeHtml(tip)}</p>
+              <div class="prompt-list" aria-label="快捷提问">
+                <button type="button" class="prompt-chip" data-prompt="请用要点总结这个视频，并标出关键时间点。">总结视频</button>
+                <button type="button" class="prompt-chip" data-prompt="这个视频最重要的几个观点是什么？请给出对应时间点。">提炼重点</button>
+                <button type="button" class="prompt-chip" data-prompt="请按视频的讲述顺序列出一份带时间戳的目录。">生成时间轴目录</button>
+              </div>
+            </div>
+            ${this.renderCustomPromptSection()}
           </div>
         </div>
       `;
@@ -4946,6 +5482,9 @@
     DEFAULT_MODEL,
     DEEPSEEK_ENDPOINT,
     DEFAULT_FOLLOW_UP_SUGGESTIONS,
+    INITIAL_TIPS,
+    MAX_CUSTOM_PROMPTS,
+    MAX_CUSTOM_PROMPT_LENGTH,
     MAX_FOLLOW_UP_OPTIONS,
     MAX_HISTORY_CHARS,
     MAX_TRANSCRIPT_CHARS,
@@ -4982,6 +5521,7 @@
     migrateLegacyApiModel,
     normalizeApiEndpoint,
     normalizeBgmTitle,
+    normalizeCustomPrompts,
     normalizeFollowUpSuggestions,
     normalizeSubtitleLanguagePreference,
     normalizeSubtitle,
@@ -4989,6 +5529,7 @@
     parseCssColorLuminance,
     parseClockToSeconds,
     pickBilibiliSubtitleTrack,
+    pickInitialTipIndex,
     pickVideoDescription,
     selectHistoryWindow,
     selectFallbackFollowUpBatch,
