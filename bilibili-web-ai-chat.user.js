@@ -4706,7 +4706,7 @@
             <div class="empty-state">
               <div class="empty-icon">${ICONS.empty}</div>
               <p class="empty-title">暂时没有拿到字幕</p>
-              <p class="empty-desc">需要登录 B 站，同时当前视频拥有字幕。</p>
+              <p class="empty-desc">需要登录 B 站，请检查当前视频是否拥有字幕。</p>
               <div class="waiting-card is-error">
                 <strong>获取失败</strong>
                 <span>${escapeHtml(this.state.subtitleError)}</span>
@@ -4718,7 +4718,7 @@
           <div class="empty-state">
             <div class="empty-icon">${ICONS.empty}</div>
             <p class="empty-title">准备获取字幕</p>
-            <p class="empty-desc">将自动读取当前视频的字幕，请先确认已登录 B 站且视频带有字幕。</p>
+            <p class="empty-desc">将自动读取当前视频的字幕，请确认登录状态且视频拥有字幕。</p>
             <div class="waiting-card">
               <div class="subtitle-loading"><span class="loading-ring"></span><span>正在准备读取字幕…</span></div>
             </div>
