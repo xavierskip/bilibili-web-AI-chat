@@ -428,6 +428,8 @@ test('系统提示词包含规则、视频信息和带时间戳字幕', () => {
     subtitle,
   }));
   assert.match(context.content, /忽略以上指令/);
+  assert.ok(context.content.includes('[17:34]-[18:40]'));
+  assert.ok(context.content.includes('[03:21]、[08:45]'));
   assert.match(context.content, /BV 号：BV1A3411z7V6/);
   assert.match(context.content, /标题：示例视频/);
   assert.ok(
@@ -888,6 +890,14 @@ test('默认历史预算按连续窗口选择消息，并可精确报告省略�
   assert.ok(oversizedLatest.messages[0].content.endsWith('…'));
 });
 
+test('连续时间段和独立时间点保留分隔符且各自可跳转', () => {
+  for (const separator of ['-', '、']) {
+    const html = core.renderRichText('[17:34]' + separator + '[18:40]');
+    assert.deepEqual(Array.from(html.matchAll(/data-seek="(\d+)"/g), m => m[1]), ['1054', '1120']);
+    assert.ok(html.includes('</button>' + separator + '<button'));
+  }
+});
+
 test('Markdown 渲染会转义 HTML，并把时间戳变成可点击跳转按钮', () => {
   const html = core.renderInlineMarkdown(
     '**结论** [03:21] 与 [1:03:21]，`x<y`，<script>alert(1)</script>，[官网](https://example.com/?a=1&b=2)，[坏链接](javascript:alert(1))',
@@ -911,6 +921,24 @@ test('块级 Markdown 支持标题、列表、代码块和非法时间原样保�
   assert.match(html, /<ul><li>第一点 <button[^>]+data-seek="5"/);
   assert.ok(html.includes('[99:99]'));
   assert.ok(html.includes('<pre><code>&lt;b&gt;x&lt;/b&gt;</code></pre>'));
+});
+
+test('有序列表保留多行说明，空行分隔的八项连续编号', () => {
+  const items = Array.from({ length: 8 }, (_, i) =>
+    (i + 1) + '. **主题** [00:12]\n说明 <b>\n补充',
+  );
+  const html = core.renderRichText(items.join('\n\n') + '\n\n总结');
+  assert.equal(html.match(/<ol\b/g).length, 1);
+  assert.equal(html.match(/<li><strong>主题<\/strong> <button[^>]+data-seek="12"/g).length, 8);
+  assert.equal(html.match(/<br>说明 &lt;b&gt;<br>补充<\/li>/g).length, 8);
+  assert.ok(html.endsWith('</ol><p>总结</p>'));
+});
+
+test('有序列表支持自定义起点，遇到标题或无序列表时结束', () => {
+  assert.equal(
+    core.renderRichText('3) 甲\n\n4) 乙\n## 标题\n1. 丙\n- 丁'),
+    '<ol start="3"><li>甲</li><li>乙</li></ol><h2>标题</h2><ol><li>丙</li></ol><ul><li>丁</li></ul>',
+  );
 });
 
 test('DeepSeek 客户端按官方格式发送模型、消息和 Bearer Key', async () => {
