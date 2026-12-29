@@ -354,7 +354,7 @@
           ],
         });
       }
-      if (url === 'https://api.deepseek.com/chat/completions' || url === 'https://api.example.test/v1/chat/completions') {
+      if (url === 'https://api.deepseek.com/chat/completions' || url === 'https://api.example.test/v1/?tenant=1') {
         return mockJsonResponse({
           choices: [
             {
@@ -944,18 +944,18 @@
         providerSelect.value = 'custom';
         providerSelect.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
         check('自定义预设允许填写任意兼容地址和模型', root.querySelector('#setting-endpoint')?.value === '' && root.querySelector('#setting-model')?.value === '');
-        root.querySelector('#setting-endpoint').value = 'https://api.example.test/v1';
+        root.querySelector('#setting-endpoint').value = 'https://api.example.test/v1/?tenant=1';
         root.querySelector('#setting-model').value = 'test-model-x';
         root.querySelector('#setting-preferred-subtitle-language').value = 'en';
         root.querySelector('.primary-button').click();
         const customSaved = await waitFor(
           () => {
             const current = readUi(root, host);
-            return current.endpoint === 'https://api.example.test/v1/chat/completions' && current.model === 'test-model-x' && current.preferredSubtitleLanguage === 'en';
+            return current.endpoint === 'https://api.example.test/v1/?tenant=1' && current.model === 'test-model-x' && current.preferredSubtitleLanguage === 'en';
           },
           1500,
         );
-        check('自定义 Endpoint 会补全并持久化，开始对话后改首选语言不改变当前字幕轨', Boolean(customSaved) && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).endpoint === 'https://api.example.test/v1/chat/completions' && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).preferredSubtitleLanguage === 'en' && readUi(root, host).subtitleLanguage === '中文（自动生成）' && root.querySelector('.empty-subtitle-trigger') === null);
+        check('自定义 Endpoint 原样持久化，开始对话后改首选语言不改变当前字幕轨', Boolean(customSaved) && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).endpoint === 'https://api.example.test/v1/?tenant=1' && JSON.parse(window.__gmStore.get('bili-video-chat.settings.v1')).preferredSubtitleLanguage === 'en' && readUi(root, host).subtitleLanguage === '中文（自动生成）' && root.querySelector('.empty-subtitle-trigger') === null);
 
         const clickedSuggestion = root.querySelector('.follow-up-chip')?.textContent || '';
         root.querySelector('.follow-up-chip')?.click();
@@ -964,7 +964,7 @@
           3000,
         );
         check('点击后续问题会直接发送并继续对话', Boolean(secondAssistant) && [...root.querySelectorAll('.message-row.user')].at(-1)?.textContent.includes(clickedSuggestion) && root.querySelectorAll('.follow-up-chip').length === 3);
-        const customRequest = window.__requests.find((item) => item.url === 'https://api.example.test/v1/chat/completions');
+        const customRequest = window.__requests.find((item) => item.url === 'https://api.example.test/v1/?tenant=1');
         const customRequestBody = customRequest ? JSON.parse(customRequest.options.body) : null;
         check('后续提问实际发往自定义 Endpoint 并使用自定义模型', Boolean(customRequest) && customRequestBody?.model === 'test-model-x' && customRequest.options.headers.Authorization === 'Bearer sk-local-integration-test');
         const anchoredScroller = root.querySelector('.message-scroller');
@@ -974,6 +974,7 @@
         check('回答到达后用户问题保留在视口上沿且不强制滚到回答末尾', questionTopInScroller >= -2 && questionTopInScroller <= 40 && anchoredRemaining > 12, JSON.stringify({questionTopInScroller,anchoredRemaining}));
 
         root.querySelector('[data-action="settings"]').click();
+        check('重新打开设置时保留自定义 Endpoint 原路径', root.querySelector('#setting-endpoint').value === 'https://api.example.test/v1/?tenant=1');
         const restoreProvider = root.querySelector('#setting-provider');
         restoreProvider.value = 'deepseek';
         restoreProvider.dispatchEvent(new Event('change', { bubbles: true, composed: true }));

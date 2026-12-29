@@ -113,7 +113,7 @@
 设置页支持：
 
 - 选择服务商预设。
-- 修改完整 Endpoint。
+- 修改 API Endpoint。请填写服务商提供的完整 Chat Completions 请求地址。
 - 修改模型 ID。
 - 使用自定义的 OpenAI Chat Completions 兼容地址。
 - 首选字幕语言。

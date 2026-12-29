@@ -995,26 +995,23 @@ test('DeepSeek 客户端按官方格式发送模型、消息和 Bearer Key', asy
   });
 });
 
-test('API Endpoint 支持服务商预设、根地址补全、自定义模型与非法协议拒绝', () => {
-  assert.equal(
-    core.normalizeApiEndpoint('https://api.deepseek.com'),
-    'https://api.deepseek.com/chat/completions',
-  );
-  assert.equal(
-    core.normalizeApiEndpoint('https://api.moonshot.cn/v1'),
-    'https://api.moonshot.cn/v1/chat/completions',
-  );
-  assert.equal(
-    core.normalizeApiEndpoint('https://open.bigmodel.cn/api/paas/v4'),
-    'https://open.bigmodel.cn/api/paas/v4/chat/completions',
-  );
-  assert.equal(
-    core.normalizeApiEndpoint('https://proxy.example.test/custom/chat/completions?tenant=1'),
-    'https://proxy.example.test/custom/chat/completions?tenant=1',
-  );
+test('API Endpoint 仅去除首尾空白并校验 HTTP(S) 地址', () => {
+  for (const endpoint of [
+    'https://api.deepseek.com',
+    'https://api.moonshot.cn/v1',
+    'https://open.bigmodel.cn/api/paas/v4',
+    'http://localhost:8080/api/v2/',
+    'https://proxy.example.test/v1beta2?tenant=1',
+    'https://proxy.example.test/custom/chat/completions/?tenant=1',
+  ]) {
+    assert.equal(core.normalizeApiEndpoint('  ' + endpoint + '  '), endpoint);
+  }
+  assert.equal(core.normalizeApiEndpoint('  '), '');
   assert.equal(core.normalizeApiEndpoint('javascript:alert(1)'), '');
   assert.equal(core.normalizeApiEndpoint('not a url'), '');
+});
 
+test('根据 Endpoint 识别服务商预设和自定义服务', () => {
   assert.equal(core.detectApiPresetId('https://api.deepseek.com/chat/completions'), 'deepseek');
   assert.equal(core.detectApiPresetId('https://api.moonshot.cn/v1/chat/completions'), 'kimi');
   assert.equal(core.detectApiPresetId('https://open.bigmodel.cn/api/paas/v4/chat/completions'), 'glm');
@@ -1063,7 +1060,7 @@ test('OpenAI 兼容客户端会把自定义 Endpoint 和模型原样用于请求
 
   const answer = await client.chat([{ role: 'user', content: '测试' }]);
   assert.equal(answer, '自定义接口回答');
-  assert.equal(captured.url, 'https://api.example.test/v1/chat/completions');
+  assert.equal(captured.url, 'https://api.example.test/v1');
   assert.equal(captured.serviceName, 'api.example.test');
   assert.equal(JSON.parse(captured.data).model, 'custom-model-2026');
   assert.equal(captured.headers.Authorization, 'Bearer sk-custom');

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.13.2
+// @version      0.13.3
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @icon         https://static.hdslb.com/mobile/img/512.png
@@ -23,7 +23,7 @@
   'use strict';
 
   // 软件版本由发布流程维护，必须与 package.json 和油猴头保持一致，不属于用户可调参数。
-  const APP_VERSION = '0.13.2';
+  const APP_VERSION = '0.13.3';
 
   // ---------- 脚本级可调参数 ----------
   // 以下常量由整个用户脚本共享，但不是挂在 window 上的全局变量。
@@ -219,7 +219,7 @@
   }
 
   function normalizeApiEndpoint(value) {
-    const raw = cleanText(value);
+    const raw = typeof value === 'string' ? value.trim() : '';
     if (!raw) return '';
     let url;
     try {
@@ -228,16 +228,7 @@
       return '';
     }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
-    let path = url.pathname.replace(/\/+$/, '');
-    if (
-      !path ||
-      /\/v\d+(?:beta\d*)?$/i.test(path) ||
-      /^\/api\/paas\/v\d+$/i.test(path)
-    ) {
-      path = `${path}/chat/completions`;
-    }
-    url.pathname = path;
-    return url.toString();
+    return raw;
   }
 
   function getApiPreset(presetId) {
@@ -5416,7 +5407,7 @@
               <label class="field">
                 <span class="field-label">API Endpoint</span>
                 <input id="setting-endpoint" class="text-input" type="text" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" value="${escapeHtml(this.state.settings.endpoint)}" placeholder="https://example.com/v1/chat/completions">
-                <span class="field-note">填写完整的 Chat Completions URL；只填服务根地址或 /v1、/v4 结尾时会自动补全 /chat/completions。</span>
+                <span class="field-note">请填写完整的 Chat Completions 请求地址。</span>
               </label>
               <label class="field">
                 <span class="field-label">API Key</span>
