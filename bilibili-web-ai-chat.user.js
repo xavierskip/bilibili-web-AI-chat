@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.13.1
+// @version      0.13.2
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @icon         https://static.hdslb.com/mobile/img/512.png
@@ -23,7 +23,7 @@
   'use strict';
 
   // 软件版本由发布流程维护，必须与 package.json 和油猴头保持一致，不属于用户可调参数。
-  const APP_VERSION = '0.13.1';
+  const APP_VERSION = '0.13.2';
 
   // ---------- 脚本级可调参数 ----------
   // 以下常量由整个用户脚本共享，但不是挂在 window 上的全局变量。
@@ -1877,8 +1877,6 @@
       justify-content: space-between;
       min-height: 56px;
       padding: 8px 10px 8px 14px;
-      border-bottom: 1px solid #eef0f2;
-      background: linear-gradient(180deg, #fbfffe 0%, #fff 100%);
       flex: 0 0 auto;
     }
     .brand {
@@ -2727,10 +2725,26 @@
       z-index: 5;
       display: flex;
       flex-direction: column;
-      padding: 16px 16px 14px;
       overflow-y: auto;
+      overscroll-behavior: contain;
+      scroll-padding-top: 56px;
       background: rgba(255, 255, 255, .985);
       backdrop-filter: blur(4px);
+    }
+    .settings-header {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      display: flex;
+      flex: none;
+      padding: 12px 16px 11px; /* 底部另有 1px 分隔线 */
+      border-bottom: 1px solid transparent;
+      background: #fff;
+    }
+    .panel-header,
+    .settings-header.is-scrolled {
+      border-bottom: 1px solid #eef0f2;
+      background: linear-gradient(180deg, #fbfffe 0%, #fff 100%);
     }
     .settings-title {
       margin: 0 0 3px;
@@ -2741,12 +2755,12 @@
     .settings-back-button {
       display: inline-flex;
       align-items: center;
-      align-self: flex-start;
-      flex: 0 0 32px;
+      flex: none;
+      white-space: nowrap;
       gap: 5px;
       height: 32px;
       min-height: 32px;
-      margin: 0 0 8px;
+      margin: 0;
       padding: 0 10px 0 7px;
       border: 0;
       border-radius: 7px;
@@ -2805,6 +2819,7 @@
     #settings-form {
       display: flex;
       flex: 1 0 auto;
+      padding: 0 16px 14px;
       flex-direction: column;
     }
     .settings-group {
@@ -2995,7 +3010,8 @@
       color: #e7e9eb;
       box-shadow: 0 3px 16px rgba(0, 0, 0, .28);
     }
-    :host([data-theme="dark"]) .panel-header {
+    :host([data-theme="dark"]) .panel-header,
+    :host([data-theme="dark"]) .settings-header.is-scrolled {
       border-bottom-color: #282a2e;
       background: linear-gradient(180deg, #1c1e21 0%, #17181a 100%);
     }
@@ -3248,6 +3264,9 @@
     }
     :host([data-theme="dark"]) .settings-layer {
       background: rgba(23, 24, 26, .99);
+    }
+    :host([data-theme="dark"]) .settings-header {
+      background: #17181a;
     }
     :host([data-theme="dark"]) .settings-title {
       color: #f0f1f3;
@@ -4991,6 +5010,13 @@
       const previousScrollTop = previousScroller ? previousScroller.scrollTop : 0;
       const hadPreviousScroller = Boolean(previousScroller);
       this.shadowRoot.innerHTML = `<style>${CHAT_STYLE}</style>${this.buildPanelHtml()}`;
+      const settingsLayer = this.shadowRoot.querySelector('.settings-layer');
+      if (settingsLayer) {
+        const header = settingsLayer.querySelector('.settings-header');
+        settingsLayer.addEventListener('scroll', () => {
+          header.classList.toggle('is-scrolled', settingsLayer.scrollTop > 0);
+        }, { passive: true });
+      }
       const scroller = this.shadowRoot.querySelector('.message-scroller');
       if (scroller && this.state.panelOpen && this.host && !this.host.hidden) {
         this.applyScrollMode(scroller, options, previousScrollTop, hadPreviousScroller);
@@ -5336,9 +5362,18 @@
       const transcript = buildTranscript(this.state.subtitle, MAX_TRANSCRIPT_CHARS);
       const coverage = this.state.subtitle.ready
         ? transcript.totalSegments
-          ? `${transcript.includedSegments} / ${transcript.totalSegments} 条字幕会进入上下文`
-          : `${transcript.charCount} 字字幕会进入上下文`
+          ? `${formatGroupedInteger(transcript.includedSegments)} / ${formatGroupedInteger(transcript.totalSegments)} 条字幕`
+          : `${formatGroupedInteger(transcript.charCount)} 字符${transcript.truncated ? '（已截断）' : ''}`
         : '当前尚未收到字幕';
+      const history = this.getHistoryStatus();
+      const historyCoverage = history.messagesEligible
+        ? `${history.messagesSelected} / ${history.messagesEligible} 条消息`
+        : '暂无历史消息';
+      const historyHint = [
+        `已使用 ${formatGroupedInteger(history.selectedBudgetChars)} / ${formatGroupedInteger(history.maxHistoryChars)} 字符（含消息开销）`,
+        `已省略较早的 ${history.omittedMessages} 条消息`,
+        '新问题也占用额度，实际发送的历史消息可能更少。',
+      ].join('\n');
       const selectedPresetId = detectApiPresetId(this.state.settings.endpoint);
       const selectedPreset = getApiPreset(selectedPresetId);
       const providerOptions = API_PRESETS.map(
@@ -5350,10 +5385,12 @@
         .join('');
       return `
         <section class="settings-layer" aria-label="设置">
-          <button type="button" class="settings-back-button" data-action="cancel-settings" aria-label="返回对话" title="返回对话">${ICONS.back}<span>返回</span></button>
-          <h2 class="settings-title">设置</h2>
-          <p class="settings-desc">字幕首选项、模型接口和对话选项均只保存在本机。</p>
+          <div class="settings-header">
+            <button type="button" class="settings-back-button" data-action="cancel-settings" aria-label="返回对话" title="返回对话">${ICONS.back}<span>返回</span></button>
+          </div>
           <form id="settings-form" autocomplete="off">
+            <h2 class="settings-title">设置</h2>
+            <p class="settings-desc">字幕首选项、模型接口和对话选项均只保存在本机。</p>
             <section class="settings-group" aria-label="字幕首选项">
               <div class="settings-group-title"><span class="settings-group-icon settings-group-icon--subtitle">${ICONS.subtitleGroup}</span><span>字幕首选项</span></div>
               <label class="field">
@@ -5410,10 +5447,9 @@
                 </span>
               </label>
               <div class="settings-context">
-                <div>协议：POST /chat/completions · Bearer 鉴权 · 非流式</div>
-                <div>默认：DeepSeek（api.deepseek.com）</div>
+                <div>协议：OpenAI Chat Completions · Bearer 鉴权 · 非流式</div>
                 <div>字幕上下文：${escapeHtml(coverage)}</div>
-                <div>对话窗口：保留最近约 ${MAX_HISTORY_CHARS} 字的历史消息</div>
+                <div title="${escapeHtml(historyHint)}">对话上下文：${escapeHtml(historyCoverage)}</div>
               </div>
             </section>
             <div class="settings-actions">

@@ -156,8 +156,10 @@ test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.ok(source.includes('subtitleGroup: `<svg'));
   assert.ok(source.includes('modelGroup: `<svg'));
   assert.ok(source.includes('chatGroup: `<svg'));
-  assert.ok(source.includes('flex: 0 0 32px'));
-  assert.ok(source.includes('min-height: 32px'));
+  const backStyle = source.match(/\.settings-back-button\s*\{([^}]+)\}/)[1];
+  assert.ok(backStyle.includes('flex: none'));
+  assert.ok(backStyle.includes('white-space: nowrap'));
+  assert.ok(backStyle.includes('min-height: 32px'));
   assert.ok(source.includes('>版本 v${escapeHtml(APP_VERSION)}</div>'));
   assert.ok(source.includes('escapeHtml(APP_VERSION)'));
   assert.ok(source.indexOf('class="settings-actions"') < source.indexOf('class="settings-version"'));

@@ -709,6 +709,7 @@
         check('全部删除后只恢复一个 SVG 加号入口', root.querySelectorAll('.custom-prompt-item').length === 0 && Boolean(root.querySelector('.custom-prompt-add svg')) && root.querySelector('.custom-prompt-section')?.textContent.trim() === '' && JSON.parse(window.__gmStore.get('bili-video-chat.custom-prompts.v1') || '[]').length === 0);
 
         root.querySelector('[data-action="settings"]').click();
+        check('空对话的上下文摘要显示暂无历史消息', root.querySelector('.settings-context > :last-child')?.textContent === '对话上下文：暂无历史消息');
         root.querySelector('#setting-preferred-subtitle-language').value = 'en';
         root.querySelector('.primary-button').click();
         const preferredEnglish = await waitFor(() => {
@@ -781,7 +782,7 @@
         check('请求发往 DeepSeek chat completions', request?.url === 'https://api.deepseek.com/chat/completions', request?.url);
         check('请求携带 Bearer API Key', request?.options?.headers?.Authorization === 'Bearer sk-local-integration-test');
         check('旧版 deepseek-chat 配置自动迁移为 deepseek-flash', requestBody?.model === 'deepseek-flash', requestBody?.model);
-        check('system 包含基础规则', systemMessage.includes('时间必须来自字幕'));
+        check('system 要求时间戳来自字幕', systemMessage.includes('只用字幕中已有的') && systemMessage.includes('不得编造、取整'));
         check('system 包含视频标题和 BV 号', systemMessage.includes('合成测试视频：字幕定位') && systemMessage.includes('BV1A3411z7V6'));
         check('system 包含带时间戳字幕', systemMessage.includes('[00:02] 关键点在于先定位字幕，再回到原视频观看。'));
         check('system 要求模型附带结构化后续问题', systemMessage.includes('<!-- follow-ups: [') && systemMessage.includes('最多 3 个'));
@@ -816,13 +817,49 @@
         root.querySelector('[data-action="settings"]').click();
         const settingsInput = root.querySelector('#setting-api-key');
         const settingsLayer = root.querySelector('.settings-layer');
+        const contextRows = root.querySelectorAll('.settings-context > div');
+        check('上下文摘要显示通用协议、字幕覆盖和当前历史窗口',
+          contextRows.length === 3 &&
+          contextRows[0].textContent === '协议：OpenAI Chat Completions · Bearer 鉴权 · 非流式' &&
+          /^字幕上下文：[\d,]+ \/ [\d,]+ 条字幕$/.test(contextRows[1].textContent) &&
+          contextRows[2].textContent === '对话上下文：2 / 2 条消息' &&
+          contextRows[2].title.includes(historyStatus.selectedBudgetChars.toLocaleString('en-US') + ' / 32,000 字符') &&
+          contextRows[2].title.includes('已省略较早的 0 条消息'));
         const backButton = root.querySelector('.settings-back-button');
         const backRect = backButton.getBoundingClientRect();
+        const backLabel = backButton.querySelector('span').getBoundingClientRect();
+        const backIcon = backButton.querySelector('svg').getBoundingClientRect();
+        check('返回文字保持单行，箭头不被压缩', backLabel.height <= backRect.height &&
+          backLabel.width >= 2 * parseFloat(getComputedStyle(backButton).fontSize) &&
+          backIcon.width === backIcon.height && backIcon.right < backLabel.left);
         const settingsTitleRect = root.querySelector('.settings-title').getBoundingClientRect();
         check('设置页左上角返回按钮保持 32px 高度不被压缩', backButton.textContent.includes('返回') && backRect.left <= settingsTitleRect.left + 1 && backRect.top < settingsTitleRect.top && Math.abs(backRect.height - 32) < 0.5 && getComputedStyle(backButton).height === '32px', `${backRect.width} × ${backRect.height}`);
         const settingsGroups = [...root.querySelectorAll('.settings-group')];
         const groupIconColors = new Set(settingsGroups.map((group) => getComputedStyle(group.querySelector('.settings-group-icon')).color)).size;
         check('设置项按字幕首选项、模型接口、对话分组，带分类图标和分隔线', settingsGroups.map((group) => group.querySelector('.settings-group-title > span:last-child')?.textContent).join('|') === '字幕首选项|模型接口|对话' && settingsGroups.every((group) => Boolean(group.querySelector('.settings-group-icon svg'))) && groupIconColors === 3 && getComputedStyle(settingsGroups[1]).borderTopWidth === '1px' && getComputedStyle(settingsGroups[2]).borderTopWidth === '1px');
+        check('顶部返回区和表单共用设置页滚动容器', getComputedStyle(settingsLayer).overflowY === 'auto' &&
+          settingsLayer.contains(backButton) && getComputedStyle(root.querySelector('#settings-form')).overflowY === 'visible');
+        const settingsHeader = settingsLayer.querySelector('.settings-header');
+        const isBackCentered = () => {
+          const header = root.querySelector('.settings-header').getBoundingClientRect();
+          const button = root.querySelector('.settings-back-button').getBoundingClientRect();
+          return button.top - header.top === 12 && header.bottom - button.bottom === 12;
+        };
+        check('返回按钮在顶栏内上下各留 12px', isBackCentered());
+        const matchesPanelHeader = () => {
+          const panelStyle = getComputedStyle(root.querySelector('.panel-header'));
+          const headerStyle = getComputedStyle(root.querySelector('.settings-header'));
+          return headerStyle.backgroundImage === panelStyle.backgroundImage &&
+            headerStyle.borderBottomColor === panelStyle.borderBottomColor;
+        };
+        check('设置页顶部默认不显示渐变和分隔线', getComputedStyle(settingsHeader).backgroundImage === 'none' &&
+          getComputedStyle(settingsHeader).borderBottomColor === 'rgba(0, 0, 0, 0)');
+        settingsLayer.scrollTop = settingsLayer.scrollHeight;
+        check('向下滚动后设置顶栏与对话顶栏样式一致', Boolean(await waitFor(matchesPanelHeader, 1000)));
+        check('设置页滚到底部时返回按钮仍固定在顶部', settingsLayer.scrollTop > 0 &&
+          backButton.getBoundingClientRect().top === backRect.top && isBackCentered());
+        settingsLayer.scrollTop = 0;
+        check('滚回顶部后恢复简洁样式', Boolean(await waitFor(() => getComputedStyle(settingsHeader).backgroundImage === 'none', 1000)));
         settingsLayer.scrollTop = settingsLayer.scrollHeight;
         const versionEl = root.querySelector('.settings-version');
         const actionsRect = root.querySelector('.settings-actions').getBoundingClientRect();
@@ -983,7 +1020,12 @@
         check('深色模式下聊天面板和测试页面都使用深色背景', getComputedStyle(darkPanel).backgroundColor === 'rgb(23, 24, 26)' && getComputedStyle(darkPanel).color === 'rgb(231, 233, 235)' && getComputedStyle(document.body).backgroundColor === 'rgb(15, 16, 17)' && document.documentElement.dataset.previewTheme === 'dark');
         root.querySelector('[data-action="settings"]').click();
         const darkSettingsLayer = root.querySelector('.settings-layer');
+        const darkBack = root.querySelector('.settings-back-button');
+        const darkBackTop = darkBack.getBoundingClientRect().top;
         darkSettingsLayer.scrollTop = darkSettingsLayer.scrollHeight;
+        check('深色模式滚动后设置顶栏与对话顶栏样式一致', Boolean(await waitFor(matchesPanelHeader, 1000)));
+        check('深色设置页滚到底部时返回按钮仍固定在顶部', darkSettingsLayer.scrollTop > 0 &&
+          darkBack.getBoundingClientRect().top === darkBackTop && isBackCentered());
         const darkVersionStyle = getComputedStyle(root.querySelector('.settings-version'));
         const darkFeedbackStyle = getComputedStyle(root.querySelector('.settings-feedback-link'));
         check('深色模式下版本与反馈文字保持低调且清晰', darkVersionStyle.color === 'rgb(133, 139, 147)' && darkVersionStyle.borderTopWidth === '0px' && darkVersionStyle.backgroundColor === 'rgba(0, 0, 0, 0)' && darkFeedbackStyle.color === 'rgb(133, 139, 147)' && darkFeedbackStyle.backgroundColor === 'rgba(0, 0, 0, 0)');
