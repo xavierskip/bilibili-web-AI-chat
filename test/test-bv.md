@@ -2,9 +2,11 @@
 
 拥有各种各样字幕的视频用来测试。
 
-[歌曲赏析节目视频](https://www.bilibili.com/video/BV1grmUzxEPz)
+[歌曲赏析节目视频](https://www.bilibili.com/video/BV1WHe16sEor/)
 
 [拥有多种字幕的视频](https://www.bilibili.com/video/BV1wJhF6EERw/)
+
+[不是自动生成的多语种字幕视频](https://www.bilibili.com/video/BV1dzUSzzEYz/)
 
 [用户上传字幕](https://www.bilibili.com/video/BV1A3411z7V6/)
 
