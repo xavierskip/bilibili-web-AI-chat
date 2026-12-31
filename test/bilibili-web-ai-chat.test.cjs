@@ -47,6 +47,38 @@ test('脚本的检查更新和下载地址均指向最新正式版附件', () =>
   }
 });
 
+test('旧版记录默认延续对话，新对话即使尚未提问也能在重载后隔离上文', () => {
+  const legacy = [
+    { role: 'user', content: '旧问题' },
+    { role: 'assistant', content: '旧回答', suggestions: ['旧追问'] },
+  ];
+  const restored = core.trimMessagesForStorage(legacy);
+  assert.deepEqual(plain(restored), legacy);
+  assert.equal(core.selectHistoryWindow(restored).sourceMessages, 2);
+  restored[1].endsRound = true;
+  const saved = core.trimMessagesForStorage(plain(restored));
+  assert.equal(saved.length, 2);
+  assert.equal(core.selectHistoryWindow(saved).sourceMessages, 0);
+  const question = { role: 'user', content: '从头提问' };
+  assert.deepEqual(plain(core.buildRequestMessages('视频', [...saved, question])), [
+    { role: 'system', content: '视频' }, question,
+  ]);
+});
+
+test('保存最近 60 条时保留有效分隔，后续追问仅发送最后一段对话', () => {
+  const history = Array.from({ length: 66 }, (_, i) => ({
+    role: i % 2 ? 'assistant' : 'user', content: String(i),
+    endsRound: i === 5 || i === 33 || i === 63,
+  }));
+  const stored = core.trimMessagesForStorage(history);
+  assert.equal(stored.length, 60);
+  assert.equal(stored.filter(message => message.endsRound).length, 2);
+  assert.deepEqual(plain(core.selectHistoryWindow(stored).messages), [
+    { role: 'user', content: '64' }, { role: 'assistant', content: '65' },
+  ]);
+  assert.equal(core.selectHistoryWindow(core.trimMessagesForStorage(history.slice(0, 32))).sourceMessages, 26);
+});
+
 test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.match(source, /@name\s+B站视频 AI 对话/);
   assert.match(source, /@namespace\s+https:\/\/github\.com\/xavierskip\/bilibili-web-AI-chat/);

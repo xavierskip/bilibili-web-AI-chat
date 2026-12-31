@@ -1051,6 +1051,51 @@
         const status = readUi(root, host);
         check('重新打开后字幕、模型配置、后续问题和 Token 用量状态保持一致', status.subtitleReady && !status.subtitleLoading && status.messages === 4 && status.model === 'deepseek-flash' && status.followUpsEnabled === true && status.lastFollowUps === 3 && status.showTokenUsage === true && status.usageItems >= 1);
 
+        const roundInput = root.querySelector('#chat-input');
+        roundInput.value = '独立问题';
+        roundInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        const newChatButton = root.querySelector('[data-action="new-chat"]');
+        check('新对话与其他顶栏图标按钮样式一致，提供悬停提示和无障碍名称',
+          newChatButton.matches('.header-actions .icon-button') && newChatButton.querySelector('svg') &&
+          !newChatButton.textContent.trim() && newChatButton.title.includes('新对话') &&
+          newChatButton.getAttribute('aria-label') === '新对话');
+        newChatButton.click();
+        const divider = root.querySelector('.round-divider');
+        check('新旧消息之间有居中提示和上下撕纸边缘',
+          getComputedStyle(divider, '::after').content.includes('不带入之前的消息') && getComputedStyle(divider).textAlign === 'center' &&
+          divider.offsetHeight >= 32 && getComputedStyle(divider.querySelector('.round-paper')).filter.includes('drop-shadow') &&
+          ['::before', '::after'].every(side => getComputedStyle(divider.querySelector('.round-paper'), side).clipPath !== 'none'));
+        check('新对话保留旧消息、草稿和时间戳，重置快捷问题和用量',
+          root.querySelectorAll('.message-row').length === 4 &&
+          root.querySelector('.timestamp-chip') && root.querySelector('#chat-input').value === '独立问题' &&
+          root.querySelector('.empty-subtitle-trigger') && root.querySelectorAll('.prompt-chip').length === 3 &&
+          !root.querySelector('.follow-up-chip, #token-usage') && root.querySelector('[data-action="new-chat"]').disabled);
+        check('新对话立即保存分隔并隔离预览和历史统计',
+          JSON.parse(window.__gmStore.get(conversationEntry[0])).messages[3].endsRound === true &&
+          window.BiliVideoChat.getPromptPreview().messages.length === 2 &&
+          window.BiliVideoChat.getHistoryStatus().messagesEligible === 0);
+        root.querySelector('.send-button').click();
+        check('请求中不能开启新对话', root.querySelector('[data-action="new-chat"]').disabled);
+        await waitFor(() => root.querySelectorAll('.message-row.assistant').length === 3);
+        const roundPayload = JSON.parse(window.__requests.at(-1).options.body).messages;
+        check('新一轮请求只带视频上下文和新问题，保留全部可见消息',
+          roundPayload.length === 2 && roundPayload[0].role === 'system' &&
+          roundPayload[1].content === '独立问题' && root.querySelectorAll('.message-row').length === 6 &&
+          root.querySelectorAll('.round-divider').length === 1 && !root.querySelector('.empty-subtitle-trigger'));
+
+        const boundary = root.querySelector('.round-divider');
+        const range = document.createRange();
+        range.setStartBefore(boundary.previousElementSibling);
+        range.setEndAfter(boundary.nextElementSibling);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const selectedText = selection.toString();
+        selection.removeAllRanges();
+        check('跨轮选取保留前一轮回答和新问题，跳过分隔提示',
+          selectedText.includes('关键点') && selectedText.includes('独立问题') &&
+          !selectedText.includes('新对话') && !selectedText.includes('不带入之前的消息'));
+
         // 模拟 B 站自动播放：URL、工具栏、右侧栏和标题都由站点刷新，面板保持打开。
         history.pushState({}, '', '/video/BV1NextDemo01/?p=2');
         const toolbarMain = document.querySelector('.video-toolbar-left-main');
