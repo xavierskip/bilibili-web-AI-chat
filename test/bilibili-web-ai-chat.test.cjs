@@ -38,6 +38,15 @@ test('软件版本号在 package.json、油猴元数据与运行时保持一致'
   assert.equal(core.APP_VERSION, version);
 });
 
+test('脚本的检查更新和下载地址均指向最新正式版附件', () => {
+  const header = source.split('// ==/UserScript==')[0];
+  const url = 'https://github.com/xavierskip/bilibili-web-AI-chat/releases/latest/download/bilibili-web-ai-chat.user.js';
+  for (const key of ['updateURL', 'downloadURL']) {
+    const entries = [...header.matchAll(new RegExp('^// @' + key + '\\s+(\\S+)', 'gm'))];
+    assert.deepEqual(entries.map(match => match[1]), [url]);
+  }
+});
+
 test('油猴元数据与关键 B 站挂载点保持完整', () => {
   assert.match(source, /@name\s+B站视频 AI 对话/);
   assert.match(source, /@namespace\s+https:\/\/github\.com\/xavierskip\/bilibili-web-AI-chat/);

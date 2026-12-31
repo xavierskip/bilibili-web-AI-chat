@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.13.3
+// @version      0.13.4
+// @updateURL    https://github.com/xavierskip/bilibili-web-AI-chat/releases/latest/download/bilibili-web-ai-chat.user.js
+// @downloadURL  https://github.com/xavierskip/bilibili-web-AI-chat/releases/latest/download/bilibili-web-ai-chat.user.js
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @icon         https://static.hdslb.com/mobile/img/512.png
@@ -23,7 +25,7 @@
   'use strict';
 
   // 软件版本由发布流程维护，必须与 package.json 和油猴头保持一致，不属于用户可调参数。
-  const APP_VERSION = '0.13.3';
+  const APP_VERSION = '0.13.4';
 
   // ---------- 脚本级可调参数 ----------
   // 以下常量由整个用户脚本共享，但不是挂在 window 上的全局变量。

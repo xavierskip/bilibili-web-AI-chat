@@ -1,6 +1,6 @@
 {
   "name": "bilibili-web-ai-chat",
-  "version": "0.13.3",
+  "version": "0.13.4",
   "private": true,
   "license": "MIT",
   "description": "B站视频 AI 对话油猴脚本：围绕字幕兼容 DeepSeek、Kimi、GLM 等 OpenAI Chat Completions 接口",
@@ -13,6 +13,7 @@
     "url": "git+https://github.com/xavierskip/bilibili-web-AI-chat.git"
   },
   "scripts": {
+    "release": "node scripts/release.cjs",
     "check": "node --check bilibili-web-ai-chat.user.js",
     "test": "node --test test/bilibili-web-ai-chat.test.cjs"
   }

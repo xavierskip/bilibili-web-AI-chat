@@ -63,13 +63,15 @@ Bilibili Web AI Chat 是一款用户脚本。它把带时间戳的字幕和视�
 
 推荐在 Chrome 或 Edge 中安装 [Violentmonkey（暴力猴）](https://violentmonkey.github.io/)，准备好所选模型服务商的 API Key。
 
-1. 在暴力猴管理面板中新建脚本。
-2. 用 [bilibili-web-ai-chat.user.js](bilibili-web-ai-chat.user.js) 的全部内容替换编辑器内容并保存。
+1. [安装最新正式版](https://github.com/xavierskip/bilibili-web-AI-chat/releases/latest/download/bilibili-web-ai-chat.user.js)，在脚本管理器中确认安装。
+2. 如果浏览器直接下载了文件，请在脚本管理器中导入该文件，或将文件的全部内容粘贴到脚本编辑器并保存。
 3. 登录 B 站，打开一个你熟悉且带字幕的视频，点击视频操作栏末尾的“发问”。
 4. 首次使用会打开设置页。选择服务商，确认接口地址和模型，填写对应的 API Key 并保存。
 5. 等待字幕就绪，试着问：`开头提到了哪些问题？请附上对应的字幕时间戳。` 点击回答里的时间戳，核对播放器跳转的位置和实际讲述的内容。
 
 只需要安装主脚本。`Bili-Subtitle-Clipboard.user.js` 是字幕 API 参考实现，不是运行依赖，可以不安装或停用。
+
+从 v0.13.4 起，脚本管理器可通过 GitHub Releases 检查正式版更新。自动更新取决于管理器设置。旧版用户请用上面的链接更新一次，手动粘贴时请覆盖原脚本，避免重复运行。查看[更新日志](CHANGELOG.md)或[历史版本](https://github.com/xavierskip/bilibili-web-AI-chat/releases)。
 
 ## 使用说明
 
