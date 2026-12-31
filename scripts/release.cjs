@@ -27,6 +27,8 @@ function release(next) {
   if (git('branch', '--show-current') !== 'main' || git('status', '--porcelain'))
     throw Error('请先提交更新日志和代码，并在干净的 main 分支上发布');
   if (git('tag', '--list', tag)) throw Error('本地标签已存在 ' + tag);
+  if (git('ls-remote', '--refs', 'origin', 'refs/tags/' + tag))
+    throw Error('远端标签已存在 ' + tag + '，请检查 Actions 或按原标签补发');
 
   const pkg = read('package.json');
   const source = read(script);
@@ -45,8 +47,8 @@ function release(next) {
   }
   git('commit', '-m', 'release: ' + tag, '--', 'package.json', script);
   git('tag', '-a', tag, '-m', tag);
-  git('push', '--atomic', 'origin', 'HEAD:refs/heads/main', 'refs/tags/' + tag);
-  console.log('已推送 ' + tag + '，请在 GitHub Actions 查看发布结果。');
+  git('push', '--atomic', '--no-follow-tags', 'origin', 'HEAD:refs/heads/main', 'refs/tags/' + tag);
+  console.log('已推送 ' + tag + '，请查看发布结果：https://github.com/xavierskip/bilibili-web-AI-chat/actions/workflows/release.yml');
 }
 
 try {

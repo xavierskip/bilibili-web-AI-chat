@@ -20,13 +20,13 @@ develop.md                          本文，面向开发者与 AI Agent
 
 ## 发布正式版
 
-从 v0.13.4 开始，只有推送版本标签才会触发 [Release 工作流](.github/workflows/release.yml)。普通提交不会发布。
+[Release 工作流](.github/workflows/release.yml) 同时监听版本标签和修改版本文件或发布配置的 main 推送。普通提交只做检查。发布脚本生成的提交标题必须恰好是 `release: v版本号`，且对应标签必须指向同一提交，main 才能补触发发布。两个事件按提交串行执行，已有正式版只下载并比对附件，不覆盖文件。
 
 1. 在 [CHANGELOG.md](CHANGELOG.md) 顶部添加形如 `## v0.13.5` 的独立章节并写入中文更新说明。提交代码和日志，确保本地 `main` 已同步远端、工作区干净。
 2. 运行 `npm run release -- 0.13.5`（替换为实际版本）。[发布脚本](scripts/release.cjs) 同步三处版本号，执行语法检查和测试，通过后提交版本文件、创建附注标签，并将 main 和标签一起推送到 origin。运行前请确认 main 上的提交都准备好公开。
 3. 在 [Actions](https://github.com/xavierskip/bilibili-web-AI-chat/actions/workflows/release.yml) 查看运行结果。工作流核对标签、提取对应日志、重新检查和测试，再用内置令牌创建 Release 并上传主脚本。保持附件名不变，以便旧版用户检查更新。
 
-如果推送失败，本地提交和标签仍会保留。核对分支、标签和远端状态，修复连接后可重试 `git push --atomic origin main refs/tags/v0.13.5`。如果 Actions 遇到临时故障，先检查是否已生成 Release 或草稿，再决定是否重跑。已发布的版本如需修复，请递增版本号。
+如果推送失败，本地提交和标签仍会保留。核对分支、标签和远端状态，修复连接后可重试 `git push --atomic --no-follow-tags origin main refs/tags/v0.13.5`。如果标签已推送但没有运行记录，在 Actions → Release → Run workflow 选择 main，输入已有标签（如 `v0.13.5`）。工作流从标签取代码，不需要重建标签或临时分支。遇到草稿或附件不一致时先人工核对。已发布的版本如需修复，请递增版本号。
 
 ## 总体架构
 

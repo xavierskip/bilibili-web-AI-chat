@@ -2,7 +2,23 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
+    paths:
+      - package.json
+      - scripts/release.cjs
+      - .github/workflows/release.yml
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '已有的正式版本标签，例如 v0.13.5'
+        required: true
+        type: string
+
+# The main and tag events can arrive in either order.
+concurrency:
+  group: release-${{ inputs.tag || github.sha }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -13,17 +29,45 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-      - name: Verify tag and extract release notes
-        run: node scripts/release.cjs --notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+      - name: Identify release and verify tag
+        id: target
+        env:
+          MANUAL_TAG: ${{ inputs.tag }}
+        run: |
+          tag="v$(node -p "require('./package.json').version")"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$MANUAL_TAG" == "$tag" ]]
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "$tag" ]]
+          elif [[ "$(git log -1 --format=%s)" != "release: $tag" ]]; then
+            echo "Ordinary main push. Run checks only."
+            exit 0
+          fi
+          node scripts/release.cjs --notes "$tag" > "$RUNNER_TEMP/notes.md"
+          git fetch --no-tags origin "refs/tags/$tag"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse 'FETCH_HEAD^{commit}')"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - run: npm run check
       - run: npm test
       - name: Publish userscript
+        if: steps.target.outputs.tag
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" bilibili-web-ai-chat.user.js \
-            --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          file=bilibili-web-ai-chat.user.js
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != false ]]; then
+              echo "::error::Release draft already exists for $TAG"
+              exit 1
+            fi
+          else
+            gh release create "$TAG" "$file" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          gh release download "$TAG" --pattern "$file" --dir "$RUNNER_TEMP"
+          cmp "$file" "$RUNNER_TEMP/$file"
