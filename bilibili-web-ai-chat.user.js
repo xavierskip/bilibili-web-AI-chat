@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
-// @version      0.13.4
+// @version      0.14.0
 // @updateURL    https://github.com/xavierskip/bilibili-web-AI-chat/releases/latest/download/bilibili-web-ai-chat.user.js
 // @downloadURL  https://github.com/xavierskip/bilibili-web-AI-chat/releases/latest/download/bilibili-web-ai-chat.user.js
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
@@ -25,7 +25,7 @@
   'use strict';
 
   // 软件版本由发布流程维护，必须与 package.json 和油猴头保持一致，不属于用户可调参数。
-  const APP_VERSION = '0.13.4';
+  const APP_VERSION = '0.14.0';
 
   // ---------- 脚本级可调参数 ----------
   // 以下常量由整个用户脚本共享，但不是挂在 window 上的全局变量。
@@ -136,7 +136,7 @@
     '回答里的时间戳可以点击，会直接跳转到视频对应位置。',
     '点击回答下方的后续问题，继续追问。',
     '点击时间戳帮助你回到原视频核实。',
-    '对话开始前可切换字幕轨，开始后需清空对话才能更改。',
+    '想换字幕轨？点击「新对话」后即可切换，历史消息仍会保留。',
     '可以在下方添加自定义快捷提问',
   ];
   const BASE_SYSTEM_PROMPT = `你是“问视频”助手，帮助用户理解当前 B 站视频并定位相关片段。
@@ -769,6 +769,7 @@
       )
       .map((message) => {
         const sanitized = { role: message.role, content: message.content };
+        if (message.endsRound === true) sanitized.endsRound = true;
         if (preserveSuggestions && message.role === 'assistant' && Array.isArray(message.suggestions)) {
           const suggestions = normalizeFollowUpSuggestions(message.suggestions);
           if (suggestions.length) sanitized.suggestions = suggestions;
@@ -781,12 +782,21 @@
       });
   }
 
+  // Mark the previous answer so a new, still empty round survives reloads and storage trimming.
+  function currentRound(messages) {
+    if (!Array.isArray(messages)) return [];
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]?.endsRound === true) return messages.slice(i + 1);
+    }
+    return messages;
+  }
+
   function selectHistoryWindow(history, options = {}) {
     const maxHistoryChars =
       Number.isFinite(options.maxHistoryChars) && options.maxHistoryChars > 0
         ? options.maxHistoryChars
         : MAX_HISTORY_CHARS;
-    const messages = sanitizeMessages(history, {
+    const messages = sanitizeMessages(currentRound(history), {
       preserveSuggestions: false,
       preserveUsage: false,
     });
@@ -1912,6 +1922,10 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .context-state > span:last-child {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .status-dot {
       width: 6px;
       height: 6px;
@@ -1930,6 +1944,7 @@
     .header-actions {
       display: flex;
       align-items: center;
+      margin-left: 6px;
       gap: 1px;
       flex: 0 0 auto;
     }
@@ -2058,6 +2073,10 @@
       color: #18191c;
       background: #f1f2f3;
     }
+    .icon-button[data-action="new-chat"]:not(:disabled):hover {
+      color: #087d48;
+      background: #e5f8ee;
+    }
     .icon-button[data-action="clear"]:not(:disabled):hover {
       color: #e5484d;
       background: #fff0ef;
@@ -2080,6 +2099,7 @@
       cursor: not-allowed;
     }
     .message-scroller {
+      container: chat-history / size;
       position: relative;
       flex: 1 1 auto;
       min-height: 0;
@@ -2097,10 +2117,67 @@
       background: #d7dade;
     }
     .message-list {
+      --message-gap: 16px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: var(--message-gap);
       padding: 16px 14px 18px;
+    }
+    .round-divider {
+      --paper: #fff;
+      --paper-edge: #c8d3df;
+      --paper-rim: #f8fbff;
+      --paper-shadow: rgb(38 61 89 / 24%);
+      position: relative;
+      margin: calc(48px - var(--message-gap)) -14px;
+      padding: 23px 8px;
+      user-select: none;
+      overflow: hidden;
+      text-align: center;
+      font-size: 12px;
+      line-height: 18px;
+      color: #53677b;
+      background: linear-gradient(#d2deeb, #edf3f9 40%, #eaf0f6 65%, #d8e3ee);
+      /* Fade the tear and its shadow together before the scrollbar gutter. */
+      mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
+    }
+    /* Keep the label out of the message text when copying across rounds. */
+    .round-divider::after { content: attr(aria-label); }
+    :host([data-theme="dark"]) .round-divider {
+      --paper: #17181a;
+      --paper-edge: #414b55;
+      --paper-rim: #505b67;
+      --paper-shadow: rgb(0 0 0 / 65%);
+      color: #b0c0d0;
+      background: linear-gradient(#141a20, #2a333e 42%, #272f38 65%, #161c22);
+    }
+    /* Apply shadows outside the clipped edges so they follow the tear. */
+    .round-paper {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      filter: drop-shadow(0 1px 0 var(--paper-edge))
+              drop-shadow(0 -1px 0 var(--paper-rim))
+              drop-shadow(0 2px 2px var(--paper-shadow));
+    }
+    .round-paper::before, .round-paper::after {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      height: 8px;
+      background: var(--paper);
+      clip-path: polygon(0 0, 100% 0, 100% 42%, 97% 70%, 96% 41%, 92% 96%,
+        88% 56%, 86% 69%, 82% 25%, 81% 54%, 77% 38%, 74% 78%, 71% 42%,
+        68% 58%, 66% 21%, 63% 66%, 61% 50%, 56% 98%, 54% 59%, 51% 69%,
+        47% 28%, 45% 55%, 42% 38%, 41% 70%, 37% 95%, 33% 44%, 31% 57%,
+        29% 23%, 25% 62%, 22% 44%, 19% 80%, 17% 62%, 16% 88%, 11% 33%,
+        8% 57%, 7% 38%, 3% 80%, 0 51%);
+    }
+    .round-paper::after { inset: auto 0 0; transform: rotate(180deg); }
+    .round-divider:last-child {
+      /* Keep the tear visible above the starter prompts on short panels. */
+      padding-block: clamp(11px, 50cqh - 69px, 23px);
+      margin-bottom: clamp(-2px, 100cqh - 186px, 30px);
     }
     .message-row {
       display: flex;
@@ -2438,6 +2515,28 @@
       gap: 2px;
       width: 100%;
     }
+    .message-list + .empty-state--ready {
+      height: auto;
+      min-height: 0;
+      padding: 0 12px 8px;
+    }
+    .message-list + .empty-state .empty-anchor,
+    .message-list + .empty-state .custom-prompt-section {
+      position: static;
+      width: 100%;
+      margin-inline: auto;
+      transform: none;
+    }
+    .message-list + .empty-state .empty-icon,
+    .message-list + .empty-state .empty-desc { display: none; }
+    .message-list + .empty-state .empty-title {
+      position: relative;
+      width: 100%;
+      margin-bottom: 10px;
+      font-size: 13px;
+    }
+    .message-list + .empty-state .empty-subtitle-control { position: static; }
+    .message-list + .empty-state .empty-subtitle-menu { max-height: 104px; }
     .custom-prompt-item {
       position: relative;
       display: flex;
@@ -3056,6 +3155,10 @@
       color: #f3f4f6;
       background: #26282c;
     }
+    :host([data-theme="dark"]) .icon-button[data-action="new-chat"]:not(:disabled):hover {
+      color: #63e6a4;
+      background: #153b2b;
+    }
     :host([data-theme="dark"]) .icon-button[data-action="clear"]:not(:disabled):hover {
       color: #ff8a84;
       background: #3a2020;
@@ -3338,7 +3441,7 @@
       color: #18191c;
     }
     @media (max-height: 640px) {
-      .message-list { gap: 12px; padding-top: 12px; }
+      .message-list { --message-gap: 12px; padding-top: 12px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
@@ -3362,6 +3465,9 @@
     </svg>`,
     plus: `<svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="M10 4.2v11.6M4.2 10h11.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </svg>`,
+    newChat: `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M5 2.8h10a2.6 2.6 0 0 1 2.6 2.6v7A2.6 2.6 0 0 1 15 15h-5l-4.5 2.7V15H5a2.6 2.6 0 0 1-2.6-2.6v-7A2.6 2.6 0 0 1 5 2.8ZM10 6v5.8m-2.9-2.9h5.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>`,
     settings: `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="M8.2 2.6h3.6l.55 1.75c.38.14.75.32 1.09.54l1.75-.55 1.8 3.12-1.3 1.27a5.5 5.5 0 0 1 0 1.42l1.3 1.27-1.8 3.12-1.75-.55c-.34.22-.71.4-1.09.54l-.55 1.75H8.2l-.55-1.75a6 6 0 0 1-1.09-.54l-1.75.55-1.8-3.12 1.3-1.27a5.5 5.5 0 0 1 0-1.42l-1.3-1.27 1.8-3.12 1.75.55c.34-.22.71-.4 1.09-.54l.55-1.75Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
@@ -4046,7 +4152,13 @@
       const playerRect = player.getBoundingClientRect();
       if (playerRect.width <= 100 || playerRect.height <= 100) return;
       const heightPx = `${Math.ceil(playerRect.height)}px`;
-      if (this.host.style.height !== heightPx) this.host.style.height = heightPx;
+      if (this.host.style.height !== heightPx) {
+        const scroller = this.shadowRoot?.querySelector('.message-scroller');
+        const keepAtBottom = scroller && this.state.messages.length && !this.hasCurrentRound() &&
+          scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
+        this.host.style.height = heightPx;
+        if (keepAtBottom) scroller.scrollTop = scroller.scrollHeight;
+      }
       this.observeLayout(player);
     }
 
@@ -4185,6 +4297,7 @@
       this.state.lastError = '';
       if (this.state.panelOpen) {
         this.render({
+          scrollMode: this.state.messages.length && !this.hasCurrentRound() ? 'bottom' : 'preserve',
           focusSelector: this.state.settingsOpen ? '#setting-api-key' : '#chat-input',
         });
       }
@@ -4269,8 +4382,8 @@
     switchSubtitleTrack(trackIndex) {
       this.state.subtitleMenuOpen = false;
       if (this.state.subtitleLoading) return;
-      if (this.state.messages.length > 0) {
-        this.showToast('对话已开始，清空当前对话后才能切换字幕轨');
+      if (this.hasCurrentRound()) {
+        this.showToast('点击「新对话」后即可切换字幕轨');
         if (this.state.panelOpen) this.render();
         return;
       }
@@ -4284,7 +4397,7 @@
     }
 
     getStatus() {
-      const lastAssistant = [...this.state.messages]
+      const lastAssistant = [...currentRound(this.state.messages)]
         .reverse()
         .find((message) => message.role === 'assistant');
       return {
@@ -4346,10 +4459,7 @@
         maxTranscriptChars: MAX_TRANSCRIPT_CHARS,
         followUpsEnabled,
       });
-      const history = this.state.messages.map((message) => ({
-        role: message.role,
-        content: message.content,
-      }));
+      const history = this.state.messages.slice();
       if (question) history.push({ role: 'user', content: question });
       const selection = selectHistoryWindow(history, {
         maxHistoryChars: MAX_HISTORY_CHARS,
@@ -4416,7 +4526,7 @@
       this.state.customPromptEditorOpen = false;
       this.state.customPromptDraft = '';
       this.render({
-        scrollMode: 'absolute',
+        scrollMode: this.state.messages.length ? 'bottom' : 'absolute',
         scrollTop: 0,
         focusSelector: '.custom-prompt-add, #chat-input',
       });
@@ -4439,7 +4549,7 @@
       if (current.length >= MAX_CUSTOM_PROMPTS) {
         this.state.customPromptEditorOpen = false;
         this.state.customPromptDraft = '';
-        this.render({ scrollMode: 'absolute', scrollTop: 0, focusSelector: '#chat-input' });
+        this.render({ scrollMode: this.state.messages.length ? 'bottom' : 'absolute', scrollTop: 0, focusSelector: '#chat-input' });
         this.showToast(`最多只能添加 ${MAX_CUSTOM_PROMPTS} 个自定义问题`);
         return;
       }
@@ -4454,7 +4564,7 @@
       this.state.customPromptEditorOpen = false;
       this.state.customPromptDraft = '';
       this.render({
-        scrollMode: 'absolute',
+        scrollMode: this.state.messages.length ? 'bottom' : 'absolute',
         scrollTop: 0,
         focusSelector:
           this.state.customPrompts.length < MAX_CUSTOM_PROMPTS
@@ -4511,6 +4621,7 @@
       const pool = new Set(DEFAULT_FOLLOW_UP_SUGGESTIONS);
       for (let index = this.state.messages.length - 1; index >= 0; index -= 1) {
         const message = this.state.messages[index];
+        if (message.endsRound) break;
         if (message.role !== 'assistant' || !Array.isArray(message.suggestions)) continue;
         const matched = message.suggestions.filter((item) => pool.has(item));
         if (matched.length) return matched;
@@ -4528,6 +4639,23 @@
         messages: trimMessagesForStorage(this.state.messages),
         updatedAt: Date.now(),
       });
+    }
+
+    hasCurrentRound() {
+      const last = this.state.messages.at(-1);
+      return Boolean(last && !last.endsRound);
+    }
+
+    startNewRound() {
+      if (this.state.pending || !this.hasCurrentRound()) return;
+      this.state.messages.at(-1).endsRound = true;
+      this.state.lastError = '';
+      this.state.responseScrollAnchor = null;
+      this.state.subtitleMenuOpen = false;
+      this.state.customPromptEditorOpen = false;
+      this.state.customPromptDraft = '';
+      this.persistConversation();
+      this.render({ scrollMode: 'bottom', focusSelector: '#chat-input' });
     }
 
     clearConversation() {
@@ -4636,7 +4764,7 @@
       if (
         preferredSubtitleLanguage !== previousPreferredLanguage &&
         this.state.panelOpen &&
-        this.state.messages.length === 0
+        !this.hasCurrentRound()
       ) {
         storageDelete(this.getSubtitleTrackStorageKey());
         this.state.selectedSubtitleTrackKey = '';
@@ -4650,6 +4778,10 @@
 
     async sendMessage(inputText) {
       if (this.state.pending) return;
+      if (this.state.subtitleLoading && this.state.subtitle.ready) {
+        this.showToast('正在切换字幕，请稍后提问');
+        return;
+      }
       const content = String(inputText == null ? this.state.draft : inputText).trim();
       if (!content) return;
       if (content.length > MAX_USER_INPUT) {
@@ -4686,7 +4818,7 @@
         followUpsEnabled,
       });
 
-      if (this.state.messages.length === 0) {
+      if (!this.hasCurrentRound()) {
         const selectedTrack = this.state.subtitleTracks.find(
           (track) => track.key === this.state.selectedSubtitleTrackKey,
         );
@@ -4789,9 +4921,10 @@
       }
       const action = target.getAttribute('data-action');
       if (action === 'toggle-subtitle-menu') {
-        if (this.state.subtitleLoading || this.state.messages.length > 0) return;
+        if (this.state.subtitleLoading || this.hasCurrentRound()) return;
         this.state.subtitleMenuOpen = !this.state.subtitleMenuOpen;
         this.render({
+          scrollMode: this.state.messages.length ? 'bottom' : 'preserve',
           focusSelector: this.state.subtitleMenuOpen
             ? '.empty-subtitle-option.is-selected'
             : '.empty-subtitle-trigger',
@@ -4815,6 +4948,10 @@
       if (action === 'cancel-settings') {
         this.state.settingsOpen = false;
         this.render({ focusSelector: '#chat-input' });
+        return;
+      }
+      if (action === 'new-chat') {
+        this.startNewRound();
         return;
       }
       if (action === 'clear') {
@@ -4879,7 +5016,7 @@
         if (counter) counter.textContent = `${this.state.draft.length}/${MAX_USER_INPUT}`;
         const sendButton = this.shadowRoot?.querySelector('.send-button');
         if (sendButton && !this.state.pending) {
-          sendButton.disabled = !this.state.draft.trim() || !this.state.subtitle.ready;
+          sendButton.disabled = !this.state.draft.trim() || !this.state.subtitle.ready || this.state.subtitleLoading;
         }
         return;
       }
@@ -5094,20 +5231,26 @@
     buildPanelHtml() {
       const status = this.getContextStatus();
       const isReady = this.state.subtitle.ready;
+      const hasCurrentRound = this.hasCurrentRound();
       const messagesHtml = this.state.messages.length
         ? `<div class="message-list">${this.state.messages
-            .map((message, index) => this.renderMessage(message, index))
-            .join('')}</div>`
+            .map((message, index) => {
+              const divider = message.endsRound
+                ? '<div class="round-divider" role="separator" aria-label="新对话 · 不带入之前的消息"><span class="round-paper" aria-hidden="true"></span></div>'
+                : '';
+              return this.renderMessage(message, index) + divider;
+            })
+            .join('')}</div>${hasCurrentRound ? '' : this.renderEmptyState(isReady)}`
         : this.renderEmptyState(isReady);
       const typingHtml = this.state.pending
         ? `<div class="typing-row"><span class="typing-dots"><i></i><i></i><i></i></span><span>${escapeHtml(getApiServiceLabel(this.state.settings.endpoint))} 正在阅读字幕并思考…</span></div>`
         : '';
-      const sendDisabled = !this.state.pending && (!this.state.draft.trim() || !isReady);
+      const sendDisabled = !this.state.pending && (!this.state.draft.trim() || !isReady || this.state.subtitleLoading);
       const placeholder = isReady ? '问一个关于本视频的问题…' : '等待字幕接入…';
       const errorHtml = this.state.lastError
         ? `<div class="error-banner" role="alert">${escapeHtml(this.state.lastError)}</div>`
         : '';
-      const lastAssistant = [...this.state.messages]
+      const lastAssistant = [...currentRound(this.state.messages)]
         .reverse()
         .find((message) => message.role === 'assistant');
       const usageSummary =
@@ -5131,8 +5274,9 @@
               </div>
             </div>
             <div class="header-actions">
+              <button type="button" class="icon-button" data-action="new-chat" title="新对话（保留历史消息，从头开始提问）" aria-label="新对话" ${!hasCurrentRound || this.state.pending ? 'disabled' : ''}>${ICONS.newChat}</button>
               <button type="button" class="icon-button" data-action="settings" title="模型接口设置" aria-label="模型接口设置">${ICONS.settings}</button>
-              <button type="button" class="icon-button" data-action="clear" title="清空对话" aria-label="清空对话" ${this.state.messages.length ? '' : 'disabled'}>${ICONS.trash}</button>
+              <button type="button" class="icon-button" data-action="clear" title="清空本视频的全部对话" aria-label="清空本视频的全部对话" ${this.state.messages.length ? '' : 'disabled'}>${ICONS.trash}</button>
               <button type="button" class="icon-button" data-action="close" title="关闭" aria-label="关闭">${ICONS.close}</button>
             </div>
           </header>
@@ -5321,7 +5465,7 @@
           </div>
         `;
       }
-      const isLatest = index === this.state.messages.length - 1;
+      const isLatest = !message.endsRound && index === this.state.messages.length - 1;
       const showFollowUps =
         isLatest &&
         !this.state.pending &&
@@ -5396,7 +5540,7 @@
                   <option value="ja">日本語</option>
                   <option value="ko">한국어</option>
                 </datalist>
-                <span class="field-note">默认 auto，选择字幕列表第一项；可填 zh、en、ja、ko 或其他 B 站语言代码。手动选择的字幕轨优先于首选语言，对话开始后需清空对话才能切换。</span>
+                <span class="field-note">默认 auto，选择字幕列表第一项；可填 zh、en、ja、ko 或其他 B 站语言代码。手动选择的字幕轨优先于首选语言，点击「新对话」后可重新切换。</span>
               </label>
             </section>
             <section class="settings-group" aria-label="模型接口">
@@ -5579,6 +5723,7 @@
     renderInlineMarkdown,
     renderRichText,
     sanitizeMessages,
+    trimMessagesForStorage,
     subtitleTrackMatchesLanguage,
     toPromptSingleLine,
   };
