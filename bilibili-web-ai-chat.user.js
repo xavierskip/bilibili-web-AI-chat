@@ -1894,10 +1894,12 @@
       width: 32px;
       height: 32px;
       flex: 0 0 auto;
-      border-radius: 10px;
+    }
+    .tv-icon {
+      color: #241f22;
+    }
+    :host([data-theme="dark"]) .tv-icon {
       color: #fff;
-      background: linear-gradient(135deg, #00aeec 0%, #2f7df6 55%, #6b62f5 100%);
-      box-shadow: 0 4px 10px rgba(0, 174, 236, .22);
     }
     .brand-copy {
       min-width: 0;
@@ -2196,8 +2198,12 @@
       flex: 0 0 auto;
       margin-top: 1px;
       border-radius: 8px;
-      color: #fff;
-      background: linear-gradient(135deg, #00aeec, #5a75f5);
+    }
+    .assistant-avatar .tv-icon { width: 19px; height: 19px; }
+    .assistant-avatar .tv-screen { stroke-width: 1; }
+    .empty-icon .tv-icon { width: 26px; height: 26px; }
+    .assistant-avatar, .empty-icon {
+      background: linear-gradient(145deg, #e9f8fe, #f0f1ff);
     }
     .message-bubble {
       min-width: 0;
@@ -2413,8 +2419,6 @@
       height: 36px;
       margin-bottom: 6px;
       border-radius: 14px;
-      color: #009fe0;
-      background: linear-gradient(145deg, #e9f8fe, #f0f1ff);
     }
     .empty-title {
       margin: 0;
@@ -3228,9 +3232,9 @@
     :host([data-theme="dark"]) .typing-row {
       color: #9298a0;
     }
+    :host([data-theme="dark"]) .assistant-avatar,
     :host([data-theme="dark"]) .empty-icon {
-      color: #58cdf4;
-      background: linear-gradient(145deg, #173440, #242747);
+      background: linear-gradient(145deg, #464055, #3b3851);
     }
     :host([data-theme="dark"]) .empty-title {
       color: #f0f1f3;
@@ -3454,14 +3458,20 @@
   `;
 
   const ICONS = {
+    tv: `<svg class="tv-icon" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+      <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <path class="tv-antenna" d="M7 27v2m18-2v2M10 4l6 5 7-7" stroke="currentColor" stroke-width="2.4"/>
+        <rect x="1.5" y="8" width="29" height="19.5" rx="4" fill="#fff" stroke="currentColor" stroke-width="2.4"/>
+        <rect class="tv-screen" x="4.5" y="11" width="23" height="13.5" rx="2.5" stroke="#241f22" stroke-width="1.3"/>
+        <path class="tv-face" d="M8 16l3-2m10 0 3 2m-12 2q1 5 4 1 3 4 4-1" stroke="#241f22" stroke-width="1.9"/>
+        <path d="M8 19h1m14 0h1" stroke="#ff7997" stroke-width="2.4"/>
+      </g>
+    </svg>`,
     entry: `<svg width="25" height="25" viewBox="0 0 28 28" fill="none" aria-hidden="true">
       <path d="M5.2 6.3h17.6a2.7 2.7 0 0 1 2.7 2.7v9.4a2.7 2.7 0 0 1-2.7 2.7h-8.2l-5.1 3.4a.75.75 0 0 1-1.17-.62V21H5.2A2.7 2.7 0 0 1 2.5 18.4V9a2.7 2.7 0 0 1 2.7-2.7Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
       <path d="m14 9.2.9 2.5 2.5.9-2.5.9-.9 2.5-.9-2.5-2.5-.9 2.5-.9.9-2.5Z" fill="currentColor"/>
       <circle cx="19.2" cy="14.1" r="1.05" fill="currentColor"/>
       <circle cx="8.5" cy="14.1" r="1.05" fill="currentColor"/>
-    </svg>`,
-    sparkle: `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-      <path d="M9.7 2.2c.2-.6 1-.6 1.2 0l1.25 3.85a2.2 2.2 0 0 0 1.45 1.45l3.85 1.25c.6.2.6 1 0 1.2l-3.85 1.25a2.2 2.2 0 0 0-1.45 1.45L10.9 16.5c-.2.6-1 .6-1.2 0l-1.25-3.85a2.2 2.2 0 0 0-1.45-1.45L3.15 9.95c-.6-.2-.6-1 0-1.2L7 7.5a2.2 2.2 0 0 0 1.45-1.45L9.7 2.2Z" fill="currentColor"/>
     </svg>`,
     plus: `<svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="M10 4.2v11.6M4.2 10h11.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
@@ -3503,10 +3513,6 @@
       <circle cx="6.6" cy="9.5" r=".95" fill="currentColor"/>
       <circle cx="10" cy="9.5" r=".95" fill="currentColor"/>
       <circle cx="13.4" cy="9.5" r=".95" fill="currentColor"/>
-    </svg>`,
-    empty: `<svg width="25" height="25" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-      <path d="M5.2 5.8h17.6A2.7 2.7 0 0 1 25.5 8.5v9.2a2.7 2.7 0 0 1-2.7 2.7h-8.2l-4.9 3.2a.7.7 0 0 1-1.1-.58v-2.62H5.2a2.7 2.7 0 0 1-2.7-2.7V8.5a2.7 2.7 0 0 1 2.7-2.7Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-      <path d="M8.1 11.3h8.2M8.1 14.7h5.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
     </svg>`,
   };
 
@@ -5265,7 +5271,7 @@
         <div class="chat-panel" aria-label="视频 AI 对话">
           <header class="panel-header">
             <div class="brand">
-              <div class="brand-mark">${ICONS.sparkle}</div>
+              <div class="brand-mark">${ICONS.tv}</div>
               <div class="brand-copy">
                 <div class="brand-title">问视频</div>
                 <div class="context-state ${status.tone}" title="${escapeHtml(status.label)}">
@@ -5395,7 +5401,7 @@
         if (this.state.subtitleLoading) {
           return `
             <div class="empty-state">
-              <div class="empty-icon">${ICONS.empty}</div>
+              <div class="empty-icon">${ICONS.tv}</div>
               <p class="empty-title">正在获取 B 站字幕</p>
               <p class="empty-desc">会依次读取当前视频、分 P 和字幕轨列表，再下载符合首选语言的字幕文件。</p>
               <div class="waiting-card">
@@ -5407,7 +5413,7 @@
         if (this.state.subtitleError) {
           return `
             <div class="empty-state">
-              <div class="empty-icon">${ICONS.empty}</div>
+              <div class="empty-icon">${ICONS.tv}</div>
               <p class="empty-title">暂时没有拿到字幕</p>
               <p class="empty-desc">需要登录 B 站，请检查当前视频是否拥有字幕。</p>
               <div class="waiting-card is-error">
@@ -5419,7 +5425,7 @@
         }
         return `
           <div class="empty-state">
-            <div class="empty-icon">${ICONS.empty}</div>
+            <div class="empty-icon">${ICONS.tv}</div>
             <p class="empty-title">准备获取字幕</p>
             <p class="empty-desc">将自动读取当前视频的字幕，请确认登录状态且视频拥有字幕。</p>
             <div class="waiting-card">
@@ -5442,7 +5448,7 @@
         <div class="empty-state empty-state--ready">
           <div class="empty-anchor">
             <div class="empty-main">
-              <div class="empty-icon">${ICONS.sparkle}</div>
+              <div class="empty-icon">${ICONS.tv}</div>
               <p class="empty-title">${this.renderSubtitleTrackPicker(language)} <span>字幕已就绪，可以开始提问</span></p>
               <p class="empty-desc">${escapeHtml(tip)}</p>
               <div class="prompt-list" aria-label="快捷提问">
@@ -5487,7 +5493,7 @@
       return `
         <div class="assistant-turn" data-message-index="${index}">
           <div class="message-row assistant">
-            <div class="assistant-avatar">${ICONS.sparkle}</div>
+            <div class="assistant-avatar">${ICONS.tv}</div>
             <div class="message-bubble">${renderRichText(message.content)}</div>
           </div>
           ${followUpsHtml}

@@ -473,6 +473,9 @@
         check('打开面板不改变页面滚动位置', window.scrollY === scrollBeforeOpen, `${scrollBeforeOpen} -> ${window.scrollY}`);
         check('B 站顶栏节点和原有样式保持不变', Boolean(header.isConnected && header.getAttribute('style') === headerInlineStyle && headerBar.className === headerBarClass && header.getBoundingClientRect().y === 0));
         check('Shadow DOM 内创建聊天界面', Boolean(root && root.querySelector('.chat-panel')));
+        const brandIcon = root.querySelector('.brand-mark svg');
+        check('标题栏显示 32px 小电视和粉色腮红', brandIcon?.getBoundingClientRect().width === 32 &&
+          brandIcon.querySelector('path[stroke="#ff7997"]') && getComputedStyle(brandIcon.parentElement).backgroundImage === 'none');
         check('打开按钮同步 aria-expanded', entry.getAttribute('aria-expanded') === 'true');
         check('浅色页面下聊天宿主使用浅色主题', host.dataset.theme === 'light' && getComputedStyle(root.querySelector('.chat-panel')).backgroundColor === 'rgb(255, 255, 255)');
 
@@ -481,6 +484,9 @@
           return current.subtitleReady && !current.subtitleLoading && current.subtitleLanguage === '中文（自动生成）' ? current : null;
         }, 3000);
         check('打开面板后自动获取当前视频字幕', Boolean(autoStatus), JSON.stringify(readUi(root, host)));
+        const welcomeTv = root.querySelector('.empty-icon .tv-icon');
+        check('空白页小电视在圆角背景内留出边距', welcomeTv?.clientWidth === 26 &&
+          welcomeTv.parentElement.clientWidth === 36 && getComputedStyle(welcomeTv.parentElement).backgroundImage !== 'none');
         const subtitleRequestUrls = window.__requests.map((item) => item.url);
         check('复用 Clipboard 脚本的视频信息与字幕列表接口', subtitleRequestUrls.some((url) => url.includes('/x/web-interface/view?bvid=BV1A3411z7V6')) && subtitleRequestUrls.some((url) => url.includes('/x/player/wbi/v2?bvid=BV1A3411z7V6&cid=399107744')));
         check('字幕 CDN 地址会补全为 HTTPS', subtitleRequestUrls.includes('https://aisubtitle.hdslb.com/mock-subtitle.json'));
@@ -1017,6 +1023,16 @@
           2500,
         );
         const darkPanel = root.querySelector('.chat-panel');
+        const darkTv = root.querySelector('.brand-mark .tv-icon');
+        const avatarTv = root.querySelector('.assistant-avatar .tv-icon');
+        check('深色小电视使用白色机身与深色表情', [darkTv, avatarTv].every(tv =>
+          getComputedStyle(tv.querySelector('rect')).fill === 'rgb(255, 255, 255)' &&
+          getComputedStyle(tv.querySelector('.tv-face')).stroke === 'rgb(36, 31, 34)'));
+        const avatarScreen = getComputedStyle(avatarTv.querySelector('.tv-screen'));
+        check('助手头像保留灰紫色背景和细屏幕内框', avatarTv?.clientWidth === 19 &&
+          avatarTv.parentElement.clientWidth === 25 &&
+          getComputedStyle(avatarTv.parentElement).backgroundImage === 'linear-gradient(145deg, rgb(70, 64, 85), rgb(59, 56, 81))' &&
+          avatarScreen.display !== 'none' && avatarScreen.strokeWidth === '1px');
         check('B 站切换到深色 CSS 后聊天宿主与入口同步切换', Boolean(darkApplied) && readUi(root, host).theme === 'dark');
         check('深色模式下聊天面板和测试页面都使用深色背景', getComputedStyle(darkPanel).backgroundColor === 'rgb(23, 24, 26)' && getComputedStyle(darkPanel).color === 'rgb(231, 233, 235)' && getComputedStyle(document.body).backgroundColor === 'rgb(15, 16, 17)' && document.documentElement.dataset.previewTheme === 'dark');
         root.querySelector('[data-action="settings"]').click();
