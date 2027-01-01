@@ -73,16 +73,21 @@ jobs:
             echo "::error::Worker deployment failed ($code)"
             exit 1
           fi
-      - name: Verify live userscript
+      - name: Verify live userscript and metadata
         if: env.PAGES_BASE_URL != ''
         run: |
-          file=bilibili-web-ai-chat.user.js
-          for delay in 0 5 15 30; do
-            sleep "$delay"
-            if curl -fsS --max-time 20 "${PAGES_BASE_URL%/}/$file" -o "$RUNNER_TEMP/live.js" &&
-               cmp -s "dist/$file" "$RUNNER_TEMP/live.js"; then
-              exit 0
-            fi
+          verify_asset() {
+            local file="$1"
+            for delay in 0 5 15 30; do
+              sleep "$delay"
+              if curl -fsS --max-time 20 "${PAGES_BASE_URL%/}/$file" -o "$RUNNER_TEMP/live.js" &&
+                 cmp -s "dist/$file" "$RUNNER_TEMP/live.js"; then
+                return 0
+              fi
+            done
+            echo "::error::Live $file did not match the release"
+            return 1
+          }
+          for file in bilibili-web-ai-chat.user.js bilibili-web-ai-chat.meta.js; do
+            verify_asset "$file"
           done
-          echo "::error::Live userscript did not match the release"
-          exit 1
