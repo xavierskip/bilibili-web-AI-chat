@@ -13,8 +13,9 @@
     "url": "git+https://github.com/xavierskip/bilibili-web-AI-chat.git"
   },
   "scripts": {
+    "build:pages": "node scripts/build-pages.cjs",
     "release": "node scripts/release.cjs",
     "check": "node --check bilibili-web-ai-chat.user.js",
-    "test": "node --test test/bilibili-web-ai-chat.test.cjs"
+    "test": "node --test test/bilibili-web-ai-chat.test.cjs test/build-pages.test.cjs"
   }
 }

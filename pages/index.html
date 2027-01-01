@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>B站视频 AI 对话 · 安装脚本</title>
+  <meta name="description" content="不装权威，回答对不对点一下时间戳就能验。">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="./favicon.svg">
+  {{CANONICAL}}
+  <style>
+    :root {
+      --ground: #fdfbf3; --case: #fff; --screen: #fffdf6; --ink: #241f22;
+      --text: #241f22; --muted: #665e60; --shadow: #c7bab0; --rim: #e4dcd2;
+      --cheek: #ff7997; --blue: #72dcff;
+      font-family: "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --ground: #212028; --case: #716e82; --screen: #302f3b; --ink: #100f16;
+        --text: #fff9eb; --muted: #d0cbdc; --shadow: #100f17; --rim: #191923;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--ground); color: var(--text);
+      min-height: 100vh; min-height: 100svh; display: grid; place-items: center;
+    }
+    main {
+      position: relative; container-type: inline-size;
+      width: min(95vw, 89vh, 660px); min-width: min(97vw, 320px);
+      margin: 12px auto;
+    }
+    .tv { display: block; width: 100%; height: auto; }
+    .screen {
+      position: absolute; inset: 32% 15% 23%;
+      text-align: center; font-size: max(13px, 2.5cqw);
+    }
+    section { height: 100%; overflow: auto; scrollbar-width: thin; }
+    .home { display: flex; align-items: center; flex-direction: column; justify-content: safe center; }
+    .face { flex: none; width: 31cqw; margin: 0 0 4cqw; color: var(--text); }
+    h1 { font-size: 6.1cqw; margin: 0; font-weight: 900; line-height: 1.25; letter-spacing: -.03em; }
+    .home p { margin: 1.2cqw 0 3.6cqw; color: var(--muted); font-size: max(12px, 2.65cqw); text-wrap: balance; }
+    a { color: inherit; text-underline-offset: .22em; }
+    a:focus-visible { outline: 2px dashed currentColor; outline-offset: 2px; }
+    .install {
+      display: inline-flex; align-items: center; gap: 1.5cqw; text-decoration: none;
+      border: max(2px, .55cqw) solid var(--ink); border-radius: 4cqw 3.4cqw 4.3cqw 3.5cqw;
+      background: var(--blue); color: #171c26; font-size: max(16px, 3.5cqw);
+      font-weight: 800; padding: 1.45cqw 4.6cqw; line-height: 1.3;
+      box-shadow: .35cqw .65cqw 0 var(--ink);
+    }
+    .install:hover { background: #98e6ff; transform: translateY(-1px); }
+    .install:active { transform: translate(.3cqw,.5cqw); box-shadow: none; }
+    .install svg { width: 1em; }
+    .install small { font: bold max(11px, 2.4cqw) Consolas, monospace; }
+    nav { display: flex; gap: 3.5cqw; margin-top: 3.5cqw; color: var(--muted); font-size: max(12px,2.4cqw); }
+    nav a { text-decoration: none; padding-block: .6cqw; }
+    nav a:hover { text-decoration: underline; color: var(--text); }
+    .info { display: none; text-align: left; line-height: 1.65; padding: 0 2cqw; }
+    .info:target { display: block; }
+    .info:target ~ .home { display: none; }
+    header { display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; background: var(--screen); padding: 1cqw; }
+    h2 { margin: 0; font-size: 1.2em; }
+    ul,ol { padding-left: 1.5em; margin: .6em 0; }
+    li + li { margin-top: .45em; }
+    @container (max-width: 480px) {
+      .face { width: 27cqw; margin-bottom: 3.5cqw; }
+      .home p { margin: 1cqw 0 2.5cqw; }
+      nav { margin-top: 2.6cqw; }
+      nav a { padding: 1cqw 0; }
+    }
+    @container (max-width: 354px) {
+      .tv { aspect-ratio: 640 / 800; }
+    }
+  </style>
+</head>
+<body>
+  <main id="install">
+    <svg class="tv" viewBox="0 0 640 672" preserveAspectRatio="none" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <defs>
+        <filter id="pencil" x="-5%" y="-5%" width="110%" height="110%">
+          <feTurbulence baseFrequency=".055 .08" numOctaves="3" result="grain"/>
+          <feDisplacementMap in="SourceGraphic" in2="grain" scale="4" xChannelSelector="R" yChannelSelector="G"/>
+        </filter>
+        <path id="shell" d="M33 147 Q120 151 203 146 T370 148 Q468 151 607 146 Q603 210 608 280 T607 399 L609 575 Q576 572 423 576 T256 574 Q144 571 32 575 Q36 397 31 319 T33 147Z"/>
+        <path id="glass" d="M76 190 Q174 194 251 190 T413 190 L564 191 Q560 249 565 322 T564 531 Q470 529 407 532 T246 530 Q148 528 76 532 Q78 351 74 291 T76 190Z"/>
+        <path id="ears" d="M181 53 Q213 82 246 98 L314 146 Q352 106 380 69 L420 21"/>
+      </defs>
+      <g filter="url(#pencil)">
+        <path fill="var(--shadow)" opacity=".48" d="
+          M65 645 Q73 638 122 637 C164 631 202 635 244 631
+          Q286 627 329 630 T423 631 Q469 630 516 635
+          C550 636 583 641 578 645 Q572 651 527 652
+          Q475 658 423 656 C378 657 348 661 302 659
+          Q253 656 211 657 T125 653 Q69 651 65 645Z"/>
+        <g stroke="var(--shadow)" stroke-width="20" transform="translate(12 14)">
+          <use href="#ears"/><use href="#shell" fill="var(--shadow)"/>
+        </g>
+        <g stroke="var(--ink)" stroke-width="16" fill="var(--case)">
+          <path d="M105 575 L111 616 L157 616 L161 575 M481 575 L486 616 L531 616 L537 575"/>
+          <use href="#ears" fill="none" stroke-width="22"/>
+          <use href="#shell" stroke-width="21"/>
+          <use href="#glass" fill="var(--screen)" stroke-width="14"/>
+        </g>
+        <path d="M84 523 L83 198 Q167 201 257 197 T414 197 L557 199 L557 207 Q331 202 93 208 L92 455Z" fill="var(--rim)"/>
+      </g>
+    </svg>
+    <div class="screen">
+      <section id="help" class="info">
+        <header><h2>安装说明</h2><a href="#install">← 返回</a></header>
+        <ol>
+          <li>在浏览器安装 <a href="https://violentmonkey.github.io/">暴力猴</a> 或 <a href="https://www.tampermonkey.net/">篡改猴</a>。</li>
+          <li>返回点击「安装脚本」并确认安装。如果下载了文件，请在脚本管理器中导入。</li>
+          <li>登录 B 站，打开带字幕的视频，点击「发问」，填写自己的模型 API Key。</li>
+        </ol>
+        <p>自动更新仍通过 GitHub。<a href="{{REPO}}#readme">查看使用说明</a></p>
+      </section>
+      <section id="changes" class="info">
+        <header><h2>更新日志 · {{TAG}}</h2><a href="#install">← 返回</a></header>
+        <ul>{{NOTES}}</ul>
+        <a href="{{REPO}}/releases">历史版本 ↗</a>
+      </section>
+      <section class="home">
+        <svg class="face" viewBox="0 0 210 45" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M26 22 Q47 12 54 6 M156 6 Q167 15 184 22 M65 17 C67 46 100 46 105 21 C109 46 143 46 145 17"/>
+          <path stroke="var(--cheek)" stroke-width="4.5" d="M10 31l-5 8m14-8-5 8m14-8-5 8m164-8-5 8m14-8-5 8m14-8-5 8"/>
+        </svg>
+        <h1>B站视频 AI 对话</h1>
+        <p>不装权威，回答对不对点一下时间戳就能验。</p>
+        <a class="install" href="./bilibili-web-ai-chat.user.js">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-6-6 6 6 6-6M4 16v4h16v-4"/></svg>
+          安装脚本 <small>{{TAG}}</small>
+        </a>
+        <nav><a href="#help">安装说明</a><a href="#changes">更新日志</a><a href="{{REPO}}/releases/download/{{TAG}}/bilibili-web-ai-chat.user.js">备用下载 ↗</a></nav>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

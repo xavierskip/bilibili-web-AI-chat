@@ -7,6 +7,9 @@ on:
     paths:
       - package.json
       - scripts/release.cjs
+      - scripts/build-pages.cjs
+      - pages/**
+      - .github/workflows/deploy-pages.yml
       - .github/workflows/release.yml
   workflow_dispatch:
     inputs:
@@ -26,6 +29,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -55,6 +60,7 @@ jobs:
       - run: npm run check
       - run: npm test
       - name: Publish userscript
+        id: publish
         if: steps.target.outputs.tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,6 +74,20 @@ jobs:
             fi
           else
             gh release create "$TAG" "$file" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+            echo "published=true" >> "$GITHUB_OUTPUT"
           fi
           gh release download "$TAG" --pattern "$file" --dir "$RUNNER_TEMP"
           cmp "$file" "$RUNNER_TEMP/$file"
+
+  pages:
+    needs: release
+    if: >-
+      vars.CLOUDFLARE_PROJECT_NAME != '' &&
+      (needs.release.outputs.published == 'true' ||
+       (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'deploy(pages):')))
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy-pages.yml
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

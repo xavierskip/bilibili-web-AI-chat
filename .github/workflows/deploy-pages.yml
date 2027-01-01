@@ -1,0 +1,54 @@
+name: Deploy Pages
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
+      CLOUDFLARE_API_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-pages-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      PROJECT: ${{ vars.CLOUDFLARE_PROJECT_NAME }}
+      PAGES_BASE_URL: ${{ vars.PAGES_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Build from the latest public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          : "${PROJECT:?Set CLOUDFLARE_PROJECT_NAME first}"
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          file=bilibili-web-ai-chat.user.js
+          gh release download "$tag" --pattern "$file" --dir "$RUNNER_TEMP"
+          git fetch --no-tags origin "refs/tags/$tag"
+          git show "FETCH_HEAD:$file" | cmp - "$RUNNER_TEMP/$file"
+          npm run build:pages -- "$RUNNER_TEMP/$file" "$tag"
+          cmp dist/"$file" "$RUNNER_TEMP/$file"
+      - name: Publish static files to Cloudflare Pages
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing account ID}"
+          : "${CLOUDFLARE_API_TOKEN:?Missing API token}"
+          npx --yes wrangler@4 pages deploy dist --project-name="$PROJECT" --branch=main
