@@ -2,8 +2,8 @@
 // @name         B站视频 AI 对话
 // @namespace    https://github.com/xavierskip/bilibili-web-AI-chat
 // @version      0.14.1
-// @updateURL    https://github.com/xavierskip/bilibili-web-AI-chat/releases/latest/download/bilibili-web-ai-chat.user.js
-// @downloadURL  https://github.com/xavierskip/bilibili-web-AI-chat/releases/latest/download/bilibili-web-ai-chat.user.js
+// @updateURL    https://bili.xavierskip.com/bilibili-web-ai-chat.meta.js
+// @downloadURL  https://bili.xavierskip.com/bilibili-web-ai-chat.user.js
 // @description  在 B 站视频页通过 DeepSeek、Kimi、GLM 或其他 OpenAI 兼容接口围绕字幕持续对话，并点击时间戳跳转。
 // @author       xavierskip
 // @icon         https://static.hdslb.com/mobile/img/512.png

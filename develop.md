@@ -30,7 +30,7 @@ develop.md                          本文，面向开发者与 AI Agent
 
 ## Cloudflare Workers 静态脚本分发
 
-这是独立的静态下载入口。试运行期间保留原脚本中的 GitHub `@updateURL` 和 `@downloadURL`。页面使用相对安装链接，备用下载指向同版本的 GitHub Release。页面无需外部字体或脚本。安装说明和本版更新日志通过 URL 片段在电视屏幕内切换。
+从 v0.14.2 起，脚本通过 https://bili.xavierskip.com/ 下的 bilibili-web-ai-chat.meta.js 检查更新，通过同名 .user.js 下载。保持 @name、@namespace 和 GitHub 最新附件路径不变，供旧版本迁移。发布后检查两个入口，避免停止维护更新域名。页面使用相对安装链接，备用下载指向同版本的 GitHub Release。页面无需外部字体或脚本。安装说明和本版更新日志通过 URL 片段在电视屏幕内切换。
 
 ### 本地预览
 

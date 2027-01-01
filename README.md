@@ -63,7 +63,7 @@ Bilibili Web AI Chat 是一款用户脚本。它把带时间戳的字幕和视�
 
 推荐在 Chrome 或 Edge 中安装 [Violentmonkey（暴力猴）](https://violentmonkey.github.io/)，准备好所选模型服务商的 API Key。
 
-1. [安装最新正式版](https://github.com/xavierskip/bilibili-web-AI-chat/releases/latest/download/bilibili-web-ai-chat.user.js)，在脚本管理器中确认安装。
+1. [安装最新正式版](https://bili.xavierskip.com/bilibili-web-ai-chat.user.js)，在脚本管理器中确认安装。
 2. 如果浏览器直接下载了文件，请在脚本管理器中导入该文件，或将文件的全部内容粘贴到脚本编辑器并保存。
 3. 登录 B 站，打开一个你熟悉且带字幕的视频，点击视频操作栏末尾的“发问”。
 4. 首次使用会打开设置页。选择服务商，确认接口地址和模型，填写对应的 API Key 并保存。
@@ -71,7 +71,10 @@ Bilibili Web AI Chat 是一款用户脚本。它把带时间戳的字幕和视�
 
 只需要安装主脚本。`Bili-Subtitle-Clipboard.user.js` 是字幕 API 参考实现，不是运行依赖，可以不安装或停用。
 
-从 v0.13.4 起，脚本管理器可通过 GitHub Releases 检查正式版更新。自动更新取决于管理器设置。旧版用户请用上面的链接更新一次，手动粘贴时请覆盖原脚本，避免重复运行。查看[更新日志](CHANGELOG.md)或[历史版本](https://github.com/xavierskip/bilibili-web-AI-chat/releases)。
+从 v0.14.2 起，脚本通过 [bili.xavierskip.com](https://bili.xavierskip.com/) 检查和下载更新。若管理器提示更新来源变更，请核对该域名后确认。自动更新取决于管理器设置。保留 [GitHub 备用下载](https://github.com/xavierskip/bilibili-web-AI-chat/releases/latest/download/bilibili-web-ai-chat.user.js)、[更新日志](CHANGELOG.md)和[历史版本](https://github.com/xavierskip/bilibili-web-AI-chat/releases)。
+
+- v0.13.4 至 v0.14.1 仍可通过 GitHub 获取新版，更新后使用新地址。若曾手动指定更新地址，请检查管理器中的覆盖设置。
+- 更早版本、无法访问 GitHub 或关闭自动更新的用户，可点击上方安装链接，在原管理器中覆盖更新。请勿先卸载，以免丢失配置和历史对话。若提示新增一份脚本，请先核对原脚本名称和命名空间。
 
 ## 使用说明
 

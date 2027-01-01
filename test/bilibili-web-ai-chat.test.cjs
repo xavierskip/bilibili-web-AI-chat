@@ -38,12 +38,17 @@ test('软件版本号在 package.json、油猴元数据与运行时保持一致'
   assert.equal(core.APP_VERSION, version);
 });
 
-test('脚本的检查更新和下载地址均指向最新正式版附件', () => {
+test('迁移更新源时保留原脚本身份，并分别检查元数据和下载完整脚本', () => {
   const header = source.split('// ==/UserScript==')[0];
-  const url = 'https://github.com/xavierskip/bilibili-web-AI-chat/releases/latest/download/bilibili-web-ai-chat.user.js';
-  for (const key of ['updateURL', 'downloadURL']) {
-    const entries = [...header.matchAll(new RegExp('^// @' + key + '\\s+(\\S+)', 'gm'))];
-    assert.deepEqual(entries.map(match => match[1]), [url]);
+  const expected = {
+    name: 'B站视频 AI 对话',
+    namespace: 'https://github.com/xavierskip/bilibili-web-AI-chat',
+    updateURL: 'https://bili.xavierskip.com/bilibili-web-ai-chat.meta.js',
+    downloadURL: 'https://bili.xavierskip.com/bilibili-web-ai-chat.user.js',
+  };
+  for (const [key, value] of Object.entries(expected)) {
+    const entries = [...header.matchAll(new RegExp('^// @' + key + '[ \t]+(.+)$', 'gm'))];
+    assert.deepEqual(entries.map(match => match[1]), [value]);
   }
 });
 

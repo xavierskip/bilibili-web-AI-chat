@@ -16,8 +16,12 @@ test('分发包保留正式版脚本和更新地址，元数据只包含完整�
   assert.equal(output[file], source);
   const meta = output['bilibili-web-ai-chat.meta.js'];
   assert.equal(meta.trimEnd(), source.split('// ==/UserScript==')[0] + '// ==/UserScript==');
-  assert.match(meta, /@updateURL +https:\/\/github\.com\//);
-  assert.match(meta, /@downloadURL +https:\/\/github\.com\//);
+  for (const [key, ext] of [['updateURL', 'meta'], ['downloadURL', 'user']]) {
+    const address = meta.split(/\r?\n/).find(line => line.startsWith('// @' + key + ' ')).split(/\s+/).pop();
+    const url = new URL(address);
+    assert.equal(url.origin, 'https://bili.xavierskip.com');
+    assert.equal(output[url.pathname.slice(1)], ext === 'meta' ? meta : source);
+  }
   const page = output['index.html'];
   assert.ok(page.includes('href="./favicon.svg"'));
   assert.match(output['favicon.svg'], /^<svg /);
