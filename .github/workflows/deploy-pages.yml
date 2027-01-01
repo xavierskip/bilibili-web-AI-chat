@@ -1,4 +1,4 @@
-name: Deploy Pages
+name: Deploy Workers Static Assets
 
 on:
   workflow_dispatch:
@@ -44,7 +44,7 @@ jobs:
           git show "FETCH_HEAD:$file" | cmp - "$RUNNER_TEMP/$file"
           npm run build:pages -- "$RUNNER_TEMP/$file" "$tag"
           cmp dist/"$file" "$RUNNER_TEMP/$file"
-      - name: Publish static files to Cloudflare Pages
+      - name: Publish static files to Cloudflare Workers
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -57,21 +57,32 @@ jobs:
             echo "::error::CLOUDFLARE_API_TOKEN is missing"
             exit 1
           fi
-          if [[ ! "$PROJECT" =~ ^[a-z0-9-]+$ ]]; then
-            echo "::error::Use the Pages project name, without domain or URL"
+          if [[ "$PROJECT" != bili-web-ai ]]; then
+            echo "::error::Set CLOUDFLARE_PROJECT_NAME to bili-web-ai"
             exit 1
           fi
-          url="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
-          status=$(curl -sS -o "$RUNNER_TEMP/project.json" -w '%{http_code}' \
+          url="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$PROJECT/settings"
+          status=$(curl -sS -o /dev/null -w '%{http_code}' \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$url")
           if [[ "$status" != 200 ]]; then
-            code=$(jq -r '.errors[0].code | numbers' "$RUNNER_TEMP/project.json" || true)
-            echo "::error::Cloudflare Pages project lookup failed (HTTP $status, code $code)"
+            echo "::error::Worker lookup failed (HTTP $status). Check account ID and Workers Scripts Edit permission."
             exit 1
           fi
-          branch=$(jq -er '.result.production_branch' "$RUNNER_TEMP/project.json")
-          if ! npx --yes wrangler@4 pages deploy dist --project-name="$PROJECT" --branch="$branch" 2>&1 | tee "$RUNNER_TEMP/upload.log"; then
+          if ! npx --yes wrangler@4 deploy --name "$PROJECT" --assets ./dist --keep-vars --compatibility-date 2025-09-01 2>&1 | tee "$RUNNER_TEMP/upload.log"; then
             code=$(grep -Eo 'code: [0-9]+' "$RUNNER_TEMP/upload.log" | tail -1 || true)
-            echo "::error::Cloudflare upload failed after successful project lookup ($code)"
+            echo "::error::Worker deployment failed ($code)"
             exit 1
           fi
+      - name: Verify live userscript
+        if: env.PAGES_BASE_URL != ''
+        run: |
+          file=bilibili-web-ai-chat.user.js
+          for delay in 0 5 15 30; do
+            sleep "$delay"
+            if curl -fsS --max-time 20 "${PAGES_BASE_URL%/}/$file" -o "$RUNNER_TEMP/live.js" &&
+               cmp -s "dist/$file" "$RUNNER_TEMP/live.js"; then
+              exit 0
+            fi
+          done
+          echo "::error::Live userscript did not match the release"
+          exit 1

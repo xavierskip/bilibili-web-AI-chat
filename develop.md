@@ -28,7 +28,7 @@ develop.md                          本文，面向开发者与 AI Agent
 
 如果推送失败，本地提交和标签仍会保留。核对分支、标签和远端状态，修复连接后可重试 `git push --atomic --no-follow-tags origin main refs/tags/v0.13.5`。如果标签已推送但没有运行记录，在 Actions → Release → Run workflow 选择 main，输入已有标签（如 `v0.13.5`）。工作流从标签取代码，不需要重建标签或临时分支。遇到草稿或附件不一致时先人工核对。已发布的版本如需修复，请递增版本号。
 
-## Cloudflare Pages 脚本分发
+## Cloudflare Workers 静态脚本分发
 
 这是独立的静态下载入口。试运行期间保留原脚本中的 GitHub `@updateURL` 和 `@downloadURL`。页面使用相对安装链接，备用下载指向同版本的 GitHub Release。页面无需外部字体或脚本。安装说明和本版更新日志通过 URL 片段在电视屏幕内切换。
 
@@ -43,19 +43,19 @@ python -m http.server 8765 --bind 127.0.0.1 --directory dist
 
 [构建脚本](scripts/build-pages.cjs) 默认读取工作区脚本、package.json 版本号和 CHANGELOG.md，使用 [HTML 模板](pages/index.html) 生成页面。日志使用独立的 `## vX.Y.Z` 标题和以 `- ` 开头的条目。生成的 `dist/` 内只有首页、小电视图标、原脚本、单独提取的元数据和 [响应头配置](pages/_headers)，无需提交。本地 Python 服务器不会应用 Cloudflare 的响应头。
 
-### 首次部署
+### 部署配置
 
-1. 将工作流和构建文件合入 GitHub 默认分支。在 Cloudflare 创建 [Direct Upload 项目](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/)，生产分支设为 `main`。不需要先绑定域名。
-2. 在 GitHub 仓库 Settings → Secrets and variables → Actions 中添加两个 Repository secrets，分别为 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN`。令牌只授予目标账户的 Cloudflare Pages 编辑权限。
-3. 添加 Repository variable `CLOUDFLARE_PROJECT_NAME`，值为项目名。可选变量 `PAGES_BASE_URL` 填完整 HTTPS 站点地址，仅用于 canonical，不改变安装链接和脚本更新源。
-4. 在 Actions → [Deploy Pages](.github/workflows/deploy-pages.yml) → Run workflow 选择 main。首次上线可直接使用现有最新正式版，无需创建标签。查看 Wrangler 输出的站点地址，核对下载内容和脚本管理器的安装提示。
-5. 如需自定义域名，在 Pages 项目中打开 [Custom domains](https://developers.cloudflare.com/pages/configuration/custom-domains/) 添加子域名。确认两个脚本路径可直接访问，无登录或人机验证页。
+站点采用 [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/get-started/)。已有 Worker 为 `bili-web-ai`，默认域名为 `bili-web-ai.xavierskip.workers.dev`，自定义域名为 `bili.xavierskip.com`。部署仅用于此静态站点，不要指向含有其他业务逻辑的 Worker。
+
+1. GitHub 仓库 Settings → Secrets and variables → Actions 中设置 Repository secrets `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN`。令牌需要目标账户的 Workers Scripts 编辑权限，仅有 Pages 权限无法部署。
+2. 保留已有变量名称。Repository variable `CLOUDFLARE_PROJECT_NAME` 设置为 `bili-web-ai`，工作流会核对名称并确认 Worker 存在。变量 `PAGES_BASE_URL` 设置为 `https://bili.xavierskip.com`，用于 canonical 和部署后下载校验，不改变脚本更新源。
+3. 在 Actions → [Deploy Workers Static Assets](.github/workflows/deploy-pages.yml) → Run workflow 选择 main。工作流通过 Wrangler 部署 dist 目录，不配置 DNS 或新路由。
 
 ### 后续更新
 
 仅在配置项目名后，[Release](.github/workflows/release.yml) 首次创建并验证正式附件才会调用部署流程。两个推送事件不会重复部署。工作流串行执行，每次从 GitHub 最新正式版下载脚本，与标签源码逐字节比对，再用 main 上的模板构建并校验产物。普通提交不会上线。
 
-仅调整页面、首次启用或部署失败时，手动运行 Deploy Pages 即可。也可在修改页面模板、构建脚本或工作流时，将推送到 main 的最后一条提交标题以 `deploy(pages):` 开头，检查通过后同步当前正式版，不创建新标签。Pages 失败不会删除已发布的 GitHub Release。移除项目名变量可停止后续自动部署，已有站点仍在线。
+仅调整页面、首次启用或部署失败时，手动运行 Deploy Workers Static Assets 即可。也可在修改页面模板、构建脚本或工作流时，将推送到 main 的最后一条提交标题以 `deploy(pages):` 开头，检查通过后同步当前正式版，不创建新标签。部署失败不会删除已发布的 GitHub Release。移除项目名变量可停止后续自动部署，已有站点仍在线。
 
 ## 总体架构
 
