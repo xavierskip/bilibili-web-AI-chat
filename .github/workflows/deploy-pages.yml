@@ -49,6 +49,29 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          : "${CLOUDFLARE_ACCOUNT_ID:?Missing account ID}"
-          : "${CLOUDFLARE_API_TOKEN:?Missing API token}"
-          npx --yes wrangler@4 pages deploy dist --project-name="$PROJECT" --branch=main
+          if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-fA-F0-9]{32}$ ]]; then
+            echo "::error::CLOUDFLARE_ACCOUNT_ID is missing or malformed"
+            exit 1
+          fi
+          if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo "::error::CLOUDFLARE_API_TOKEN is missing"
+            exit 1
+          fi
+          if [[ ! "$PROJECT" =~ ^[a-z0-9-]+$ ]]; then
+            echo "::error::Use the Pages project name, without domain or URL"
+            exit 1
+          fi
+          url="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT"
+          status=$(curl -sS -o "$RUNNER_TEMP/project.json" -w '%{http_code}' \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$url")
+          if [[ "$status" != 200 ]]; then
+            code=$(jq -r '.errors[0].code | numbers' "$RUNNER_TEMP/project.json" || true)
+            echo "::error::Cloudflare Pages project lookup failed (HTTP $status, code $code)"
+            exit 1
+          fi
+          branch=$(jq -er '.result.production_branch' "$RUNNER_TEMP/project.json")
+          if ! npx --yes wrangler@4 pages deploy dist --project-name="$PROJECT" --branch="$branch" 2>&1 | tee "$RUNNER_TEMP/upload.log"; then
+            code=$(grep -Eo 'code: [0-9]+' "$RUNNER_TEMP/upload.log" | tail -1 || true)
+            echo "::error::Cloudflare upload failed after successful project lookup ($code)"
+            exit 1
+          fi
